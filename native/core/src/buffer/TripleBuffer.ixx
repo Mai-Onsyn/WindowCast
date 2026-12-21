@@ -13,7 +13,7 @@ export class TripleBuffer {
     int8_t displayBuffer = -1;
     int8_t readyBuffer = -1;
     int8_t renderBuffer = -1;
-    size_t bufferSize;
+    bool displayFresh = false;
     std::mutex mtx;
 
     [[nodiscard]] int8_t findFreeBuffer() const {
@@ -25,8 +25,8 @@ export class TripleBuffer {
         return -1;
     }
 public:
-    TripleBuffer(const int width, const int height) : bufferSize(width * height * 4) {
-        if (width == 0 || height == 0) {
+    TripleBuffer(const int width, const int height) {
+        if (width <= 0 || height <= 0) {
             throw std::invalid_argument("Buffer dimensions cannot be zero");
         }
 
@@ -57,21 +57,33 @@ public:
         }
     }
 
-    FrameBuffer* getDisplayBuffer() {
+    /**
+     * 获取 display 帧，isNew 表示这一帧自上次获取后是否被更新过
+     */
+    FrameBuffer* getDisplayBuffer(bool* isNew = nullptr) {
         std::lock_guard lock(mtx);
+        bool fresh = false;
         if (readyBuffer != -1) {
             displayBuffer = readyBuffer;
             readyBuffer = -1;
+            fresh = true;
+        }
+        if (displayFresh) {
+            fresh = true;
+            displayFresh = false;
+        }
+        if (isNew) {
+            *isNew = fresh;
         }
         return buffers[displayBuffer].get();
     }
 
     void releaseDisplayBuffer() {
         std::lock_guard lock(mtx);
-        // displayBuffer = -1;
         if (readyBuffer != -1) {
             displayBuffer = readyBuffer;
             readyBuffer = -1;
+            displayFresh = true;
         }
     }
 
@@ -80,5 +92,9 @@ public:
         for (const auto& buffer : buffers) {
             buffer->resize(width, height);
         }
+        displayBuffer = 0;
+        readyBuffer = -1;
+        renderBuffer = 1;
+        displayFresh = false;
     }
 };
