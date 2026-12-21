@@ -1,0 +1,84 @@
+module;
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+export module buffer.TripleBuffer;
+import buffer.FrameBuffer;
+
+typedef std::unique_ptr<FrameBuffer> BufferPtr;
+using std::make_unique;
+
+export class TripleBuffer {
+    BufferPtr buffers[3];
+    int8_t displayBuffer = -1;
+    int8_t readyBuffer = -1;
+    int8_t renderBuffer = -1;
+    size_t bufferSize;
+    std::mutex mtx;
+
+    [[nodiscard]] int8_t findFreeBuffer() const {
+        for (int8_t i = 0; i < 3; i++) {
+            if (i != displayBuffer && i != readyBuffer) {
+                return i;
+            }
+        }
+        return -1;
+    }
+public:
+    TripleBuffer(const int width, const int height) : bufferSize(width * height * 4) {
+        if (width == 0 || height == 0) {
+            throw std::invalid_argument("Buffer dimensions cannot be zero");
+        }
+
+        for (auto& buffer : buffers) {
+            buffer = make_unique<FrameBuffer>(width, height);
+        }
+
+        displayBuffer = 0;
+        readyBuffer = -1;
+        renderBuffer = 1;
+    }
+    ~TripleBuffer() = default;
+
+    TripleBuffer(const TripleBuffer&) = delete;
+    TripleBuffer& operator=(const TripleBuffer&) = delete;
+
+    FrameBuffer* getRenderBuffer() {
+        std::lock_guard lock(mtx);
+        return buffers[renderBuffer].get();
+    }
+
+    void commit() {
+        std::lock_guard lock(mtx);
+        readyBuffer = renderBuffer;
+        renderBuffer = findFreeBuffer();
+        if (renderBuffer == -1) {
+            renderBuffer = displayBuffer;
+        }
+    }
+
+    FrameBuffer* getDisplayBuffer() {
+        std::lock_guard lock(mtx);
+        if (readyBuffer != -1) {
+            displayBuffer = readyBuffer;
+            readyBuffer = -1;
+        }
+        return buffers[displayBuffer].get();
+    }
+
+    void releaseDisplayBuffer() {
+        std::lock_guard lock(mtx);
+        // displayBuffer = -1;
+        if (readyBuffer != -1) {
+            displayBuffer = readyBuffer;
+            readyBuffer = -1;
+        }
+    }
+
+    void resize(const int width, const int height) {
+        std::lock_guard lock(mtx);
+        for (const auto& buffer : buffers) {
+            buffer->resize(width, height);
+        }
+    }
+};

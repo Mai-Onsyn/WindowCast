@@ -11,19 +11,6 @@ import util.Logger;
 
 using std::string;
 
-export bool initializeWinSocks() {
-    WSADATA wsaData;
-    if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0) {
-        Log::error("WSAStartup failed");
-        return false;
-    }
-    return true;
-}
-
-export void shutdownWinSocks() {
-    WSACleanup();
-}
-
 export class SocketOutputStream {
     SOCKET sock = INVALID_SOCKET;
 public:
@@ -256,5 +243,18 @@ public:
             sock = INVALID_SOCKET;
         }
         connected = false;
+    }
+
+    static bool initializeWinSocks() {
+        WSADATA wsaData;
+        if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0) {
+            Log::error("WSAStartup failed");
+            return false;
+        }
+        return true;
+    }
+
+    static void shutdownWinSocks() {
+        WSACleanup();
     }
 };
