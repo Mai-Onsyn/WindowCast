@@ -100,19 +100,18 @@ export class WGCScreenCapture final : public ScreenCapture {
         Disposed
     };
 
-    State state_ = State::Uninitialized;
-    std::mutex mtx_;
-    std::condition_variable cv_;
-    std::thread worker_;
-    std::unique_ptr<TripleBuffer> tripleBuffer_;
-    int width_ = 0;
-    int height_ = 0;
-    bool initialized_ = false;
-    bool acquired_ = false;
-    bool pendingSizeAck_ = false;
-    bool validFrame_ = false;
-    std::atomic<bool> stopRequested_{ false };
-    std::atomic<bool> targetClosed_{ false };
+    State state = State::Uninitialized;
+    std::mutex mtx;
+    std::condition_variable cv;
+    std::thread worker;
+    std::unique_ptr<TripleBuffer> tripleBuffer;
+    int width = 0;
+    int height = 0;
+    bool initialized = false;
+    bool acquired = false;
+    bool validFrame = false;
+    std::atomic<bool> stopRequested{ false };
+    std::atomic<bool> targetClosed{ false };
 
 public:
     WGCScreenCapture() = default;
@@ -180,16 +179,16 @@ public:
         if (!initializeGlobal()) {
             return false;
         }
-        std::lock_guard lock(mtx_);
-        if (state_ == State::Disposed) {
+        std::lock_guard lock(mtx);
+        if (state == State::Disposed) {
             return false;
         }
-        if (initialized_) {
+        if (initialized) {
             return true;
         }
-        initialized_ = true;
-        if (state_ == State::Uninitialized) {
-            state_ = State::Idle;
+        initialized = true;
+        if (state == State::Uninitialized) {
+            state = State::Idle;
         }
         return true;
     }
@@ -204,110 +203,104 @@ public:
 
     bool stop() override {
         {
-            std::lock_guard lock(mtx_);
-            if (state_ != State::Running && state_ != State::Closed) {
+            std::lock_guard lock(mtx);
+            if (state != State::Running && state != State::Closed) {
                 return false;
             }
-            stopRequested_.store(true);
+            stopRequested.store(true);
         }
-        cv_.notify_all();
-        if (worker_.joinable()) {
-            worker_.join();
+        cv.notify_all();
+        if (worker.joinable()) {
+            worker.join();
         }
         {
-            std::lock_guard lock(mtx_);
-            if (state_ == State::Running || state_ == State::Closed) {
-                state_ = State::Idle;
+            std::lock_guard lock(mtx);
+            if (state == State::Running || state == State::Closed) {
+                state = State::Idle;
             }
-            stopRequested_.store(false);
-            validFrame_ = false;
-            pendingSizeAck_ = false;
-            cv_.notify_all();
+            stopRequested.store(false);
+            validFrame = false;
+            cv.notify_all();
         }
         return true;
     }
 
-    CaptureResult getFrame(const FrameBuffer*& frame) override {
-        frame = nullptr;
-        std::unique_lock lock(mtx_);
-        if (state_ != State::Running) {
-            return state_ == State::Closed ? CaptureResult::CLOSED : CaptureResult::INVALID_STATUS;
-        }
-        if (acquired_) {
-            return CaptureResult::INVALID_STATUS;
-        }
-        if (pendingSizeAck_) {
-            return CaptureResult::RESOLUTION_CHANGE;
+    const FrameBuffer* getFrame(CaptureResult& result) override {
+        std::unique_lock lock(mtx);
+        if (acquired) {
+            result = CaptureResult::INVALID_STATUS;
+            return nullptr;
         }
 
-        // 当前尺寸的首帧到达前阻塞等待
-        while (state_ == State::Running && !validFrame_ && !pendingSizeAck_) {
-            cv_.wait(lock);
-        }
-        if (state_ != State::Running) {
-            return state_ == State::Closed ? CaptureResult::CLOSED : CaptureResult::INVALID_STATUS;
-        }
-        if (pendingSizeAck_) {
-            return CaptureResult::RESOLUTION_CHANGE;
+        // 当前尺寸首帧到达前阻塞等待
+        while (true) {
+            if (state != State::Running) {
+                result = state == State::Closed ? CaptureResult::CLOSED : CaptureResult::INVALID_STATUS;
+                return nullptr;
+            }
+            if (validFrame) {
+                break;
+            }
+            cv.wait(lock);
         }
 
         bool isNew = false;
-        FrameBuffer* fb = tripleBuffer_->getDisplayBuffer(&isNew);
+        FrameBuffer* fb = tripleBuffer->getDisplayBuffer(&isNew);
         if (!fb) {
-            return CaptureResult::INVALID_STATUS;
+            result = CaptureResult::INVALID_STATUS;
+            return nullptr;
         }
         if (!isNew) {
-            return CaptureResult::OLD_FRAME;
+            result = CaptureResult::OLD_FRAME;
+            return nullptr;
         }
-        acquired_ = true;
-        frame = fb;
-        return CaptureResult::SUCCESS;
+        acquired = true;
+        result = CaptureResult::SUCCESS;
+        return fb;
     }
 
     bool releaseFrame() override {
-        std::lock_guard lock(mtx_);
-        if (!acquired_ || !tripleBuffer_) {
+        std::lock_guard lock(mtx);
+        if (!acquired || !tripleBuffer) {
             return false;
         }
-        tripleBuffer_->releaseDisplayBuffer();
-        acquired_ = false;
-        cv_.notify_all();
+        tripleBuffer->releaseDisplayBuffer();
+        acquired = false;
+        cv.notify_all();
         return true;
     }
 
-    bool getSize(int& width, int& height) override {
-        std::lock_guard lock(mtx_);
-        if (state_ != State::Running || width_ <= 0 || height_ <= 0) {
+    bool getSize(int& outWidth, int& outHeight) override {
+        std::lock_guard lock(mtx);
+        if (state != State::Running || width <= 0 || height <= 0) {
             return false;
         }
-        width = width_;
-        height = height_;
-        pendingSizeAck_ = false;
+        outWidth = width;
+        outHeight = height;
         return true;
     }
 
     bool dispose() override {
         {
-            std::lock_guard lock(mtx_);
-            if (state_ == State::Disposed) {
+            std::lock_guard lock(mtx);
+            if (state == State::Disposed) {
                 return true;
             }
-            stopRequested_.store(true);
+            stopRequested.store(true);
         }
-        cv_.notify_all();
-        if (worker_.joinable()) {
-            worker_.join();
+        cv.notify_all();
+        if (worker.joinable()) {
+            worker.join();
         }
         {
-            std::lock_guard lock(mtx_);
-            state_ = State::Disposed;
-            initialized_ = false;
-            validFrame_ = false;
-            pendingSizeAck_ = false;
-            if (!acquired_) {
-                tripleBuffer_.reset();
+            std::lock_guard lock(mtx);
+            state = State::Disposed;
+            initialized = false;
+            validFrame = false;
+            if (!acquired) {
+                tripleBuffer.reset();
             }
-            cv_.notify_all();
+            cv.notify_all();
         }
         return true;
     }
@@ -315,42 +308,41 @@ public:
 private:
     bool launch(const bool monitorMode, const HWND hwnd, const int monitorIndex) {
         {
-            std::unique_lock lock(mtx_);
-            if (state_ == State::Disposed || !initialized_) {
+            std::unique_lock lock(mtx);
+            if (state == State::Disposed || !initialized) {
                 return false;
             }
-            if (state_ == State::Starting || state_ == State::Running) {
+            if (state == State::Starting || state == State::Running) {
                 return false;
             }
-            if (acquired_) {
+            if (acquired) {
                 return false;
             }
-            if (worker_.joinable()) {
-                state_ = State::Starting;
-                std::thread old = std::move(worker_);
+            if (worker.joinable()) {
+                state = State::Starting;
+                std::thread old = std::move(worker);
                 lock.unlock();
                 old.join();
                 lock.lock();
             }
-            stopRequested_.store(false);
-            targetClosed_.store(false);
-            pendingSizeAck_ = false;
-            validFrame_ = false;
-            width_ = 0;
-            height_ = 0;
-            tripleBuffer_.reset();
-            state_ = State::Starting;
+            stopRequested.store(false);
+            targetClosed.store(false);
+            validFrame = false;
+            width = 0;
+            height = 0;
+            tripleBuffer.reset();
+            state = State::Starting;
         }
 
         auto promise = std::make_shared<std::promise<bool>>();
         auto future = promise->get_future();
         try {
-            worker_ = std::thread([this, monitorMode, hwnd, monitorIndex, promise]() {
+            worker = std::thread([this, monitorMode, hwnd, monitorIndex, promise]() {
                 workerMain(monitorMode, hwnd, monitorIndex, promise);
             });
         } catch (...) {
-            std::lock_guard lock(mtx_);
-            state_ = State::Idle;
+            std::lock_guard lock(mtx);
+            state = State::Idle;
             return false;
         }
 
@@ -361,12 +353,12 @@ private:
             ok = false;
         }
         if (!ok) {
-            if (worker_.joinable()) {
-                worker_.join();
+            if (worker.joinable()) {
+                worker.join();
             }
-            std::lock_guard lock(mtx_);
-            if (state_ == State::Starting || state_ == State::Running) {
-                state_ = State::Idle;
+            std::lock_guard lock(mtx);
+            if (state == State::Starting || state == State::Running) {
+                state = State::Idle;
             }
             return false;
         }
@@ -386,15 +378,14 @@ private:
         };
 
         auto setEndState = [&](const bool wasStarted) {
-            std::lock_guard lock(mtx_);
-            if (!wasStarted || stopRequested_.load()) {
-                state_ = State::Idle;
+            std::lock_guard lock(mtx);
+            if (!wasStarted || stopRequested.load()) {
+                state = State::Idle;
             } else {
-                state_ = State::Closed;
+                state = State::Closed;
             }
-            validFrame_ = false;
-            pendingSizeAck_ = false;
-            cv_.notify_all();
+            validFrame = false;
+            cv.notify_all();
         };
 
         bool apartmentReady = false;
@@ -482,8 +473,8 @@ private:
 
             auto closedRevoker = item.Closed(winrt::auto_revoke,
                 [this](const GraphicsCaptureItem&, const winrt::Windows::Foundation::IInspectable&) {
-                    targetClosed_.store(true);
-                    cv_.notify_all();
+                    targetClosed.store(true);
+                    cv.notify_all();
                 });
 
             ComPtr<ID3D11Texture2D> staging;
@@ -492,19 +483,18 @@ private:
             auto tb = std::make_unique<TripleBuffer>(curW, curH);
             session.StartCapture();
             {
-                std::lock_guard lock(mtx_);
-                tripleBuffer_ = std::move(tb);
-                width_ = curW;
-                height_ = curH;
-                pendingSizeAck_ = true;
-                validFrame_ = false;
-                state_ = State::Running;
-                cv_.notify_all();
+                std::lock_guard lock(mtx);
+                tripleBuffer = std::move(tb);
+                width = curW;
+                height = curH;
+                validFrame = false;
+                state = State::Running;
+                cv.notify_all();
             }
             started = true;
             signal(true);
 
-            while (!stopRequested_.load() && !targetClosed_.load()) {
+            while (!stopRequested.load() && !targetClosed.load()) {
                 wgc_detail::FrameGuard holder;
                 holder.frame = pool.TryGetNextFrame();
                 if (!holder.frame) {
@@ -523,26 +513,25 @@ private:
                     const int newW = frameSize.Width;
                     const int newH = frameSize.Height;
 
-                    std::unique_lock lock(mtx_);
+                    std::unique_lock lock(mtx);
                     curW = newW;
                     curH = newH;
-                    width_ = newW;
-                    height_ = newH;
-                    pendingSizeAck_ = true;
-                    validFrame_ = false;
-                    cv_.notify_all();
+                    width = newW;
+                    height = newH;
+                    validFrame = false;
+                    cv.notify_all();
 
-                    cv_.wait_for(lock, std::chrono::milliseconds(5), [&] {
-                        return !acquired_ || stopRequested_.load() || targetClosed_.load();
+                    cv.wait_for(lock, std::chrono::milliseconds(5), [&] {
+                        return !acquired || stopRequested.load() || targetClosed.load();
                     });
-                    if (stopRequested_.load() || targetClosed_.load()) {
+                    if (stopRequested.load() || targetClosed.load()) {
                         break;
                     }
 
                     pool.Recreate(winrtDev, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, frameSize);
                     winrt::check_hresult(wgc_detail::createStagingTexture(device.Get(), curW, curH, staging));
-                    if (tripleBuffer_) {
-                        tripleBuffer_->resize(curW, curH);
+                    if (tripleBuffer) {
+                        tripleBuffer->resize(curW, curH);
                     }
                     continue;
                 }
@@ -572,7 +561,7 @@ private:
                         }
                     } unmapper{ context.Get(), staging.Get() };
 
-                    FrameBuffer* renderBuffer = tripleBuffer_ ? tripleBuffer_->getRenderBuffer() : nullptr;
+                    FrameBuffer* renderBuffer = tripleBuffer ? tripleBuffer->getRenderBuffer() : nullptr;
                     if (!renderBuffer) {
                         throw winrt::hresult_error(E_UNEXPECTED);
                     }
@@ -587,11 +576,11 @@ private:
                     }
                 }
 
-                if (tripleBuffer_) {
-                    tripleBuffer_->commit();
-                    std::lock_guard lock(mtx_);
-                    validFrame_ = true;
-                    cv_.notify_all();
+                if (tripleBuffer) {
+                    tripleBuffer->commit();
+                    std::lock_guard lock(mtx);
+                    validFrame = true;
+                    cv.notify_all();
                 }
             }
 

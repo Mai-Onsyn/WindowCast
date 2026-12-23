@@ -7,7 +7,6 @@ export enum class CaptureResult {
     SUCCESS,
     OLD_FRAME,
     INVALID_STATUS,
-    RESOLUTION_CHANGE,
     CLOSED
 };
 
@@ -41,11 +40,11 @@ public:
 
     /**
      * 获取一帧
-     * 仅 SUCCESS 时返回有效 frame 且标记为正在使用，使用完必须调用 releaseFrame()
-     * @return SUCCESS 新帧; OLD_FRAME 没有新帧; RESOLUTION_CHANGE 需先调用 getSize 确认;
-     *         CLOSED 捕获源已关闭; INVALID_STATUS 状态不合法
+     * result: 输出本次获取状态
+     * @return 仅 result == SUCCESS 时返回非空帧指针并标记为正在使用，使用完必须调用 releaseFrame()；
+     *         其他状态返回 nullptr
      */
-    virtual CaptureResult getFrame(const FrameBuffer*& frame) = 0;
+    virtual const FrameBuffer* getFrame(CaptureResult& result) = 0;
 
     /**
      * 释放 getFrame 获取的帧
@@ -54,7 +53,7 @@ public:
     virtual bool releaseFrame() = 0;
 
     /**
-     * 查询当前捕获尺寸，并确认尺寸变化
+     * 查询当前捕获尺寸
      * @return 是否成功
      */
     virtual bool getSize(int& width, int& height) = 0;
