@@ -37,11 +37,11 @@ string toString(const LogLevel level) {
 export class Log {
     template<typename... Args>
     static void log(const string& msg, const LogLevel level, Args&&... args) {
-        std::ostream* out;
-        if (level == LogLevel::ERROR) out = &cerr;
-        else out = &cout;
         {
             std::lock_guard lock(mtx);
+            std::ostream* out;
+            if (level == LogLevel::ERROR) out = &cerr;
+            else out = &cout;
             *out << formatTimeMillis(millisTime(), "[HH:mm:ss] [")
                 << toString(level)
                 << "] ";

@@ -9,139 +9,14 @@ module;
 export module net.socket.SocketConnection;
 import util.Logger;
 import util.Thread;
+import stream.SocketStream;
 
 using std::string;
-
-constexpr int SOCKET_WAIT_TIMEOUT_MS = 100;
-
-static bool waitReady(const SOCKET sock, const bool forWrite, const StopToken& st) {
-    while (!st.stop_requested()) {
-        fd_set readfds, writefds, exceptfds;
-        FD_ZERO(&readfds);
-        FD_ZERO(&writefds);
-        FD_ZERO(&exceptfds);
-        if (forWrite) FD_SET(sock, &writefds);
-        else FD_SET(sock, &readfds);
-        FD_SET(sock, &exceptfds);
-
-        timeval tv{};
-        tv.tv_sec = SOCKET_WAIT_TIMEOUT_MS / 1000;
-        tv.tv_usec = (SOCKET_WAIT_TIMEOUT_MS % 1000) * 1000;
-
-        const int ret = ::select(0, &readfds, &writefds, &exceptfds, &tv);
-        if (ret > 0) return true;
-        if (ret == SOCKET_ERROR && WSAGetLastError() != WSAEINTR) return false;
-    }
-    return false;
-}
 
 static bool setNonBlocking(const SOCKET sock) {
     u_long mode = 1;
     return ioctlsocket(sock, FIONBIO, &mode) == 0;
 }
-
-export class SocketOutputStream {
-    SOCKET sock = INVALID_SOCKET;
-public:
-    explicit SocketOutputStream(const SOCKET sock) : sock(sock) {}
-    SocketOutputStream(const SocketOutputStream&) = delete;
-    SocketOutputStream& operator=(const SocketOutputStream&) = delete;
-    SocketOutputStream() = default;
-
-    void bindSocket(const SOCKET s) { sock = s; }
-
-    int32_t write(const uint8_t* data, const int32_t len, const StopToken& st) const {
-        if (len == 0) return 0;
-
-        auto writeFully = [&](const uint8_t* data_, int32_t len_) -> bool {
-            int32_t totalSent = 0;
-            while (totalSent < len_) {
-                if (!waitReady(sock, true, st)) return false;
-                int sent = ::send(sock, reinterpret_cast<const char*>(data_ + totalSent), len_ - totalSent, 0);
-                if (sent > 0) {
-                    totalSent += sent;
-                    continue;
-                }
-                const int err = WSAGetLastError();
-                if (sent == SOCKET_ERROR && (err == WSAEWOULDBLOCK || err == WSAEINTR)) continue;
-                Log::error("Failed to send data, error = %d", sent == 0 ? 0 : err);
-                return false;
-            }
-            return true;
-        };
-
-        int32_t netLength = len;
-        if constexpr (std::endian::native == std::endian::little) {
-            netLength = std::byteswap(netLength);
-        }
-
-        if (!writeFully(reinterpret_cast<const uint8_t*>(&netLength), 4))
-            return -1;
-
-        if (!writeFully(data, len))
-            return -1;
-
-        return len;
-    }
-};
-
-export class SocketInputStream {
-    SOCKET sock = INVALID_SOCKET;
-    int32_t remaining = -1;
-public:
-    explicit SocketInputStream(const SOCKET sock) : sock(sock) {}
-    SocketInputStream(const SocketInputStream&) = delete;
-    SocketInputStream& operator=(const SocketInputStream&) = delete;
-    SocketInputStream() = default;
-
-    void bindSocket(const SOCKET s) {
-        sock = s;
-        remaining = -1;
-    }
-
-    bool touchEnd() const { return remaining == 0; }
-
-    int32_t read(uint8_t* buffer, const int32_t len, const StopToken& st) {
-        if (len == 0) return 0;
-
-        auto readFully = [&](uint8_t* data, const int32_t size) -> bool {
-            int32_t received = 0;
-            while (received < size) {
-                if (!waitReady(sock, false, st)) return false;
-                const int ret = recv(sock, reinterpret_cast<char*>(data + received), size - received, 0);
-                if (ret > 0) {
-                    received += ret;
-                    continue;
-                }
-                if (ret == 0) return false; // 对端关闭
-                const int err = WSAGetLastError();
-                if (err == WSAEWOULDBLOCK || err == WSAEINTR) continue;
-                Log::error("Failed to read data, error = %d", err);
-                return false;
-            }
-            return true;
-        };
-
-        if (remaining <= 0) {
-            int32_t netLength = 0;
-            if (!readFully(reinterpret_cast<uint8_t*>(&netLength), 4)) return -1;
-
-            if constexpr (std::endian::native == std::endian::little) {
-                netLength = std::byteswap(netLength);
-            }
-
-            remaining = netLength;
-            if (remaining == 0) return 0;
-        }
-
-        const int32_t toRead = min(len, remaining);
-
-        if (!readFully(buffer, toRead)) return -1;
-        remaining -= toRead;
-
-        return toRead;
-    }
-};
 
 export class SocketConnection {
     string host;
@@ -150,6 +25,7 @@ export class SocketConnection {
     SOCKET sock = INVALID_SOCKET;
     SocketInputStream is;
     SocketOutputStream os;
+    StopToken stopToken;
 
     sockaddr_in serverAddr{};
     bool connected = false;
@@ -176,8 +52,11 @@ export class SocketConnection {
     }
 
     void attach(const SOCKET s) {
+        is.setStopToken(stopToken);
+        os.setStopToken(stopToken);
         is.bindSocket(s);
         os.bindSocket(s);
+        sock = s;
         connected = true;
     }
 
@@ -187,12 +66,23 @@ public:
     SocketConnection(const SocketConnection&) = delete;
     SocketConnection& operator=(const SocketConnection&) = delete;
 
-    ~SocketConnection() { close(); }
+    ~SocketConnection() {
+        if (connected || sock != INVALID_SOCKET) {
+            close();
+        }
+    }
 
     SocketInputStream& inputStream() { return is; }
     SocketOutputStream& outputStream() { return os; }
 
-    bool connect(const StopToken& st) {
+    // 统一在操作前设置；已绑定的流立即生效，之后 attach 的流也会继承
+    void setStopToken(const StopToken& token) {
+        stopToken = token;
+        is.setStopToken(token);
+        os.setStopToken(token);
+    }
+
+    bool connect() {
         if (connected) return true;
 
         sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -219,7 +109,7 @@ public:
                 close();
                 return false;
             }
-            if (!waitReady(sock, true, st)) {
+            if (!waitReady(sock, true, stopToken)) {
                 close();
                 return false;
             }
@@ -246,7 +136,7 @@ public:
             return false;
         }
 
-        const bool reuse = TRUE;
+        constexpr bool reuse = TRUE;
         setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
 
         sockaddr_in bindAddr{};
@@ -279,11 +169,11 @@ public:
         return true;
     }
 
-    bool accept(SocketConnection& client, const StopToken& st) {
+    bool accept(SocketConnection& client) const {
         if (sock == INVALID_SOCKET) return false;
 
-        while (!st.stop_requested()) {
-            if (!waitReady(sock, false, st)) return false;
+        while (!stopToken.stop_requested()) {
+            if (!waitReady(sock, false, stopToken)) return false;
 
             sockaddr_in clientAddr{};
             int clientAddrLen = sizeof(clientAddr);
@@ -301,23 +191,30 @@ public:
                 return false;
             }
 
-            client.close();
+            client.setStopToken(stopToken);
             client.attach(clientSock);
 
             char ipBuf[INET_ADDRSTRLEN]{};
             inet_ntop(AF_INET, &clientAddr.sin_addr, ipBuf, sizeof(ipBuf));
-            Log::info("Accepted connection from %s:%u", ipBuf, ntohs(clientAddr.sin_port));
+
+            client.host = ipBuf;
+            client.port = ntohs(clientAddr.sin_port);
+            client.serverAddr = clientAddr;
+            Log::info("Accepted connection from %s:%u", client.host, client.port);
             return true;
         }
         return false;
     }
 
     void close() {
+        is.close();
+        os.close();
         if (sock != INVALID_SOCKET) {
             closesocket(sock);
             sock = INVALID_SOCKET;
         }
         connected = false;
+        Log::info("Closed connection: %s:%u", host, port);
     }
 
     inline static bool GLOBAL_INITIALIZED = false;

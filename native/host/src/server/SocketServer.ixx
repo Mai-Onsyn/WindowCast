@@ -1,10 +1,13 @@
 module;
 #include <string>
 #include <iostream>
+#include <cstdint>
+#include <bit>
 export module server.SocketServer;
 import net.socket.SocketConnection;
 import util.Thread;
 import util.Logger;
+import stream.DataInputStream;
 
 using std::string;
 
@@ -40,28 +43,50 @@ public:
     }
 
     void receiveBody(const StopToken& st) {
+        conn.setStopToken(st);
+
         while (!st.stop_requested()) {
             SocketConnection client;
-            if (!conn.accept(client, st)) break;
+            if (!conn.accept(client)) break;
+            client.setStopToken(st);
+
 
             bool closeRequested = false;
-            while (!closeRequested) {
-                int read = client.inputStream().read(buffer, BUFFER_SIZE, st);
-                if (read >= BUFFER_SIZE && !client.inputStream().touchEnd()) {
-                    Log::error("Invalid command, buffer over flow: %d", BUFFER_SIZE);
+            while (!closeRequested && !st.stop_requested()) {
+                uint8_t lenBuffer[4];
+                if (!client.inputStream().readExact(lenBuffer, 4)) {
+                    Log::error("Unable to receive data from client: Length Unavailable");
                     closeRequested = true;
+                    continue;
                 }
-                if (read < 0) { break; }
-                if (read == 0) continue;
-                string command{reinterpret_cast<char*>(buffer), reinterpret_cast<char*>(buffer + read)};
+                int32_t len;
+                memcpy(&len, lenBuffer, sizeof(int32_t));
+                if constexpr (std::endian::native == std::endian::little) {
+                    len = std::byteswap(len);
+                }
+                Log::debug("Received data from client: %d bytes", len);
+                DataInputStream dis{client.inputStream(), len};
+                if (dis.totalLength() > BUFFER_SIZE) {
+                    Log::error("Buffer too small");
+                    dis.skip(dis.available());
+                    continue;
+                }
+
+                if (!dis.readExact(buffer, dis.available())) {
+                    dis.skip(dis.available());
+                    continue;
+                }
+
+                string command{reinterpret_cast<char*>(buffer), reinterpret_cast<char*>(buffer + dis.totalLength())};
                 Log::info("Received command: %s", command);
 
                 if (command == "close") {
                     closeRequested = true;
-                    receiveThread->interrupt();
-                    running = false;
+                    // receiveThread->interrupt();
+                    // running = false;
                 }
             }
+            client.close();
         }
     }
 
