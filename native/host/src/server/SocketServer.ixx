@@ -26,10 +26,9 @@ export class SocketServer {
     bool running = false;
 public:
     SocketServer(const string& host, const uint16_t port): conn(host, port) {}
+    explicit SocketServer(const uint16_t port): conn("0.0.0.0", port) {}
 
-    ~SocketServer() {
-        stop();
-    }
+    ~SocketServer() { stop(); }
 
     bool start() {
         if (!SocketConnection::GLOBAL_INITIALIZED) {
