@@ -1,17 +1,23 @@
 module;
 #include <cstdint>
 #include <algorithm>
+#include <memory>
 export module stream.DataInputStream;
 import stream.InputStream;
 
-export class DataInputStream final : public InputStream {
+export class DataInputStream : public InputStream {
     InputStream* in;
+    bool shouldDelete = false;
+protected:
     int64_t total;
     int64_t remaining;
 public:
-    DataInputStream(InputStream& src, const int64_t limit): in(&src), total(limit), remaining(limit) {}
+    DataInputStream(InputStream& src, const int64_t limit, const bool d = false) : in(&src), shouldDelete(d), total(limit), remaining(limit) {}
+    DataInputStream(const DataInputStream&) = delete;
 
-    int64_t totalLength() const { return total; }
+    ~DataInputStream() override { if (shouldDelete) delete in; }
+
+    virtual int64_t totalLength() const { return total; }
 
     int read() override {
         if (remaining <= 0) return -1;

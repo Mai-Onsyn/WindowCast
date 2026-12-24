@@ -8,6 +8,10 @@ import net.socket.SocketConnection;
 import util.Thread;
 import util.Logger;
 import stream.DataInputStream;
+import server.CommandHandler;
+import stream.OutputStream;
+import net.Package;
+import net.Command;
 
 using std::string;
 
@@ -50,41 +54,23 @@ public:
             if (!conn.accept(client)) break;
             client.setStopToken(st);
 
+            CommandHandler handler{&client.outputStream()};
 
             bool closeRequested = false;
             while (!closeRequested && !st.stop_requested()) {
-                uint8_t lenBuffer[4];
-                if (!client.inputStream().readExact(lenBuffer, 4)) {
-                    Log::error("Unable to receive data from client: Length Unavailable");
+                Package pkg = PackageDecoder::decodePackage(client.inputStream());
+                if (!pkg.dataInput) {
+                    Log::error("Failed to decode package");
                     closeRequested = true;
                     continue;
                 }
-                int32_t len;
-                memcpy(&len, lenBuffer, sizeof(int32_t));
-                if constexpr (std::endian::native == std::endian::little) {
-                    len = std::byteswap(len);
-                }
-                Log::debug("Received data from client: %d bytes", len);
-                DataInputStream dis{client.inputStream(), len};
-                if (dis.totalLength() > BUFFER_SIZE) {
-                    Log::error("Buffer too small");
-                    dis.skip(dis.available());
-                    continue;
-                }
 
-                if (!dis.readExact(buffer, dis.available())) {
-                    dis.skip(dis.available());
-                    continue;
-                }
-
-                string command{reinterpret_cast<char*>(buffer), reinterpret_cast<char*>(buffer + dis.totalLength())};
-                Log::info("Received command: %s", command);
-
-                if (command == "close") {
+                if (pkg.cmd == CLOSE) {
                     closeRequested = true;
-                    // receiveThread->interrupt();
-                    // running = false;
+                    continue;
                 }
+
+                handler.handleCommand(pkg.cmd, pkg.dataInput.get());
             }
             client.close();
         }
