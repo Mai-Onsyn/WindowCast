@@ -69,7 +69,9 @@ public:
                     continue;
                 }
 
-                handler.handleCommand(pkg.cmd, pkg.dataInput.get());
+                if (!handler.handleCommand(pkg.cmd, pkg.dataInput.get())) {
+                    closeRequested = true;
+                }
             }
             client.close();
         }

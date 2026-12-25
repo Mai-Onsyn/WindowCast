@@ -3,6 +3,7 @@
 #include <jni.h>
 #include <cstdint>
 #include <string>
+#include <iostream>
 import net.socket.SocketConnection;
 import util.Thread;
 import util.Logger;
@@ -10,6 +11,7 @@ import net.Package;
 import net.Command;
 import stream.DataInputStream;
 import stream.OutputStream;
+import display.FrameBufferWindow;
 
 static bool sendPackage(SocketConnection& conn, DataInputStream& in) {
     uint8_t buf[4096];
@@ -31,17 +33,24 @@ int jm() {
         return -1;
     }
 
-    // 先用 QUERY_HWND 顶着发一条 Hello world
-    std::string payload = "Hello world";
     DataInputStream queryPkg = PackageEncoder::encodePackage(
-        Command::QUERY_HWND,
-        reinterpret_cast<uint8_t*>(payload.data()),
-        payload.size());
+        Command::REQUEST_HWND_LIST,
+        nullptr,
+        0);
     if (!sendPackage(conn, queryPkg)) {
-        Log::error("Failed to send QUERY_HWND package");
+        Log::error("Failed to send REQUEST_HWND_LIST package");
     }
 
-    // 再发一条 CLOSE 让服务端退出该连接的循环
+    Package pkg = PackageDecoder::decodePackage(conn.inputStream());
+    if (!pkg.dataInput) {
+        Log::error("Failed to decode response");
+        return -1;
+    }
+    uint8_t buffer[64000];
+    pkg.dataInput->readExact(buffer, pkg.dataInput->available());
+    buffer[pkg.dataInput->totalLength()] = '\0';
+    std::cout << buffer << std::endl;
+
     DataInputStream closePkg = PackageEncoder::encodePackage(Command::CLOSE, nullptr, 0);
     if (!sendPackage(conn, closePkg)) {
         Log::error("Failed to send CLOSE package");
@@ -53,5 +62,16 @@ int jm() {
 }
 
 JNIEXPORT void JNICALL Java_mai_1onsyn_windowcast_jni_TestConnection_test(JNIEnv *, jobject) {
+    // auto* w = new FramebufferWindow{1280, 720, "Test"};
+    //
+    // if (!w->initialize()) {
+    //     Log::error("Failed to initialize window");
+    //     return;
+    // }
+    // while (!w->shouldClose()) {
+    //     w->update();
+    //     Thread::sleep(16);
+    // }
+
     jm();
 }

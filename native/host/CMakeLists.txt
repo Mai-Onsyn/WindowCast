@@ -11,4 +11,4 @@ target_sources(window_cast_host
 )
 
 target_include_directories(window_cast_host PRIVATE src)
-target_link_libraries(window_cast_host PRIVATE windowcast_core d3d11 dxgi user32 windowsapp)
+target_link_libraries(window_cast_host PRIVATE windowcast_core d3d11 dxgi user32 dwmapi windowsapp json)

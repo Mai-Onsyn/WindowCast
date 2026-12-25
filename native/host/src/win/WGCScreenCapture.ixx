@@ -232,16 +232,14 @@ public:
             return nullptr;
         }
 
-        // 当前尺寸首帧到达前阻塞等待
-        while (true) {
-            if (state != State::Running) {
-                result = state == State::Closed ? CaptureResult::CLOSED : CaptureResult::INVALID_STATUS;
-                return nullptr;
-            }
-            if (validFrame) {
-                break;
-            }
-            cv.wait(lock);
+        // 非阻塞：首帧未到达时返回 OLD_FRAME，由客户端继续轮询
+        if (state != State::Running) {
+            result = state == State::Closed ? CaptureResult::CLOSED : CaptureResult::INVALID_STATUS;
+            return nullptr;
+        }
+        if (!validFrame) {
+            result = CaptureResult::OLD_FRAME;
+            return nullptr;
         }
 
         bool isNew = false;
@@ -521,7 +519,7 @@ private:
                     validFrame = false;
                     cv.notify_all();
 
-                    cv.wait_for(lock, std::chrono::milliseconds(5), [&] {
+                    cv.wait(lock, [&] {
                         return !acquired || stopRequested.load() || targetClosed.load();
                     });
                     if (stopRequested.load() || targetClosed.load()) {

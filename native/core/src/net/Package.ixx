@@ -98,6 +98,15 @@ export namespace PackageEncoder {
         return DataInputStream(*pkgInput, static_cast<int64_t>(PACKAGE_HEADER_SIZE) + pkgLen, true);
     }
 
+    DataInputStream encodePackage(const Command cmd, InputStream& data, const int64_t len) {
+        const auto pkgLen = static_cast<int32_t>(len);
+        auto body = std::make_shared<DataInputStream>(data, len);
+
+        Package pkg{cmd, pkgLen, body};
+        auto* pkgInput = new PackageInputStream(pkg);
+        return DataInputStream(*pkgInput, static_cast<int64_t>(PACKAGE_HEADER_SIZE) + len, true);
+    }
+
 }
 
 export namespace PackageDecoder {

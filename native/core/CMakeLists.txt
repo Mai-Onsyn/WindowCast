@@ -12,4 +12,4 @@ target_sources(windowcast_core
 
 target_include_directories(windowcast_core PUBLIC src)
 
-target_link_libraries(windowcast_core PUBLIC ws2_32)
+target_link_libraries(windowcast_core PUBLIC ws2_32 json)
