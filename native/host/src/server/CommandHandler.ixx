@@ -197,13 +197,16 @@ export class CommandHandler {
     }
 
     bool handleRequestFrame(DataInputStream& in) {
-        if (in.available() != 0) {
+        if (in.available() != 8) {
             drain(in);
             return sendEmptyFrame();
         }
 
+        uint64_t hwnd = 0;
+        if (!readHwnd(in, hwnd)) return false;
+
         const FrameBuffer* frame = nullptr;
-        const FrameResult result = castSession.grabFrame(frame);
+        const FrameResult result = castSession.grabFrame(hwnd, frame);
         if (result != FrameResult::FRAME || !frame) {
             return sendEmptyFrame();
         }
@@ -221,7 +224,7 @@ export class CommandHandler {
         const int64_t maxPayload = std::numeric_limits<int32_t>::max();
         const int64_t jsonSize = static_cast<int64_t>(json.size());
         if (frameBytes <= 0 || jsonSize > maxPayload - 4 || frameBytes > maxPayload - 4 - jsonSize) {
-            castSession.releaseFrame();
+            castSession.releaseFrame(hwnd);
             return sendEmptyFrame();
         }
 
@@ -239,16 +242,20 @@ export class CommandHandler {
             REQUEST_FRAME, payload, 4 + jsonSize + frameBytes);
         const bool ok = sendStream(pkg);
 
-        castSession.releaseFrame();
+        castSession.releaseFrame(hwnd);
         return ok;
     }
 
     bool handleStopWindowCast(DataInputStream& in) {
-        if (in.available() != 0) {
+        if (in.available() != 8) {
             drain(in);
+            return sendResult(STOP_WINDOW_CAST, 1);
         }
-        castSession.stopAll();
-        return sendResult(STOP_WINDOW_CAST, 0);
+
+        uint64_t hwnd = 0;
+        if (!readHwnd(in, hwnd)) return false;
+
+        return sendResult(STOP_WINDOW_CAST, castSession.stop(hwnd) ? 0 : 1);
     }
 
 public:

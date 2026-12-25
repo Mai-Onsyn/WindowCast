@@ -21,7 +21,6 @@ export enum class FrameResult {
 
 export class CastSession {
     std::unordered_map<uint64_t, std::unique_ptr<ScreenCapture>> captures;
-    uint64_t currentHwnd = 0;
 
 public:
     ~CastSession() {
@@ -41,32 +40,22 @@ public:
         }
 
         captures[hwndValue] = std::move(capture);
-        currentHwnd = hwndValue;
         Log::info("Window capture started: %d", hwndValue);
         return true;
     }
 
     bool stop(const uint64_t hwndValue) {
-        const auto it = captures.find(hwndValue);
-        if (it == captures.end()) return false;
-        captures.erase(it);
-        if (currentHwnd == hwndValue) {
-            currentHwnd = captures.empty() ? 0 : captures.begin()->first;
-        }
-        return true;
+        return captures.erase(hwndValue) > 0;
     }
 
     void stopAll() {
         captures.clear();
-        currentHwnd = 0;
     }
 
-    // 协议里的 REQUEST_FRAME/STOP_WINDOW_CAST 暂时没有 hwnd 参数，默认操作最近启动的捕获
-    FrameResult grabFrame(const FrameBuffer*& out) {
+    FrameResult grabFrame(const uint64_t hwndValue, const FrameBuffer*& out) {
         out = nullptr;
-        if (currentHwnd == 0) return FrameResult::NOT_CASTING;
 
-        const auto it = captures.find(currentHwnd);
+        const auto it = captures.find(hwndValue);
         if (it == captures.end()) return FrameResult::NOT_CASTING;
 
         CaptureResult result = CaptureResult::INVALID_STATUS;
@@ -78,7 +67,6 @@ public:
                 return FrameResult::OLD_FRAME;
             case CaptureResult::CLOSED: {
                 captures.erase(it);
-                currentHwnd = captures.empty() ? 0 : captures.begin()->first;
                 return FrameResult::CLOSED;
             }
             default:
@@ -86,8 +74,8 @@ public:
         }
     }
 
-    void releaseFrame() {
-        const auto it = captures.find(currentHwnd);
+    void releaseFrame(const uint64_t hwndValue) {
+        const auto it = captures.find(hwndValue);
         if (it != captures.end()) {
             it->second->releaseFrame();
         }
