@@ -134,11 +134,23 @@ export class CommandHandler {
     }
 
     bool sendEmptyFrame() {
-        return sendJson(REQUEST_FRAME, {
+        // 空帧也遵循 [4字节大端json长度][json] 的帧响应格式，
+        // 与带像素数据的帧保持同一解析路径（否则客户端会把 json 开头当成长度字段）
+        const std::string json = nlohmann::json{
             {"width", 0},
             {"height", 0},
             {"size", 0}
-        });
+        }.dump();
+        const uint32_t jsonLen = static_cast<uint32_t>(json.size());
+        std::string body(4, '\0');
+        body[0] = static_cast<char>((jsonLen >> 24) & 0xFF);
+        body[1] = static_cast<char>((jsonLen >> 16) & 0xFF);
+        body[2] = static_cast<char>((jsonLen >> 8) & 0xFF);
+        body[3] = static_cast<char>(jsonLen & 0xFF);
+        body += json;
+        DataInputStream pkg = PackageEncoder::encodePackage(
+            REQUEST_FRAME, reinterpret_cast<uint8_t*>(body.data()), body.size());
+        return sendStream(pkg);
     }
 
     bool handleWindowList(DataInputStream& in) {

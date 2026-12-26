@@ -53,6 +53,7 @@ export class SocketClient {
     }
 
     void abortConnection() {
+        Log::error("SocketClient: aborting connection");
         conn.close();
         running = false;
     }
@@ -119,6 +120,11 @@ public:
         return sent;
     }
 
+    bool isRunning() {
+        std::lock_guard lock(mtx);
+        return running;
+    }
+
     string listWindows() {
         std::lock_guard lock(mtx);
         string body;
@@ -177,10 +183,13 @@ public:
 
         Package pkg = PackageDecoder::decodePackage(conn.inputStream());
         if (!pkg.dataInput) {
+            Log::error("requestFrame: failed to decode response package");
             abortConnection();
             return false;
         }
         if (pkg.cmd != Command::REQUEST_FRAME || pkg.pkgLen < 4) {
+            Log::error("requestFrame: unexpected response cmd=%d pkgLen=%d",
+                       static_cast<int>(pkg.cmd), pkg.pkgLen);
             abortConnection();
             return false;
         }
@@ -189,17 +198,20 @@ public:
         // 响应体：[4字节大端json长度][json][帧像素]
         uint8_t lenBytes[4];
         if (!in.readExact(lenBytes, sizeof(lenBytes))) {
+            Log::error("requestFrame: failed to read json length");
             abortConnection();
             return false;
         }
         const uint32_t jsonLen = decodeU32BE(lenBytes);
         if (static_cast<int64_t>(jsonLen) > pkg.pkgLen - 4 || jsonLen > 65536u) {
+            Log::error("requestFrame: invalid json length %u (pkgLen=%d)", jsonLen, pkg.pkgLen);
             abortConnection();
             return false;
         }
 
         string jsonStr(jsonLen, '\0');
         if (jsonLen > 0 && !in.readExact(reinterpret_cast<uint8_t*>(jsonStr.data()), jsonLen)) {
+            Log::error("requestFrame: failed to read json header");
             abortConnection();
             return false;
         }
@@ -216,33 +228,43 @@ public:
                 size = header.at("size").get<int64_t>();
                 parsed = true;
             }
-        } catch (const std::exception&) {
+        } catch (const std::exception& e) {
+            Log::error("requestFrame: failed to parse json: %s", e.what());
             parsed = false;
         }
         if (!parsed || width < 0 || height < 0 || size < 0) {
+            Log::error("requestFrame: invalid header width=%lld height=%lld size=%lld json=%s",
+                       width, height, size, jsonStr.c_str());
             abortConnection();
             return false;
         }
 
         const int64_t remaining = static_cast<int64_t>(pkg.pkgLen) - 4 - static_cast<int64_t>(jsonLen);
         if (size != remaining) {
+            Log::error("requestFrame: size mismatch, header size=%lld remaining=%lld",
+                       size, remaining);
             abortConnection();
             return false;
         }
 
         if (size == 0) {
             // 空帧：{width:0, height:0, size:0}，无像素数据
-            if (width != 0 || height != 0) abortConnection();
+            if (width != 0 || height != 0) {
+                Log::error("requestFrame: empty frame with non-zero dims %dx%d", width, height);
+                abortConnection();
+            }
             return false;
         }
 
         constexpr int64_t intMax = std::numeric_limits<int>::max();
         if (width == 0 || height == 0 || width > intMax || height > intMax) {
+            Log::error("requestFrame: invalid frame dims %lldx%lld", width, height);
             abortConnection();
             return false;
         }
         const int64_t pixels = width * height;
         if (pixels > intMax / 4 || pixels * 4 != size) {
+            Log::error("requestFrame: pixel data mismatch %lldx%lld size=%lld", width, height, size);
             abortConnection();
             return false;
         }
@@ -252,11 +274,13 @@ public:
                 fb.resize(static_cast<int>(width), static_cast<int>(height));
             }
         } catch (const std::bad_alloc&) {
+            Log::error("requestFrame: failed to allocate frame buffer %lldx%lld", width, height);
             abortConnection();
             return false;
         }
 
         if (!in.readExact(fb.getBuffer(), static_cast<size_t>(size))) {
+            Log::error("requestFrame: failed to read %lld bytes of pixel data", size);
             abortConnection();
             return false;
         }

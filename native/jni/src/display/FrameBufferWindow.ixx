@@ -50,6 +50,20 @@ public:
         cleanup();
     }
 
+    int width() const {
+        return m_width;
+    }
+
+    int height() const {
+        return m_height;
+    }
+
+    void resizeTo(const int width, const int height) {
+        if (m_window) {
+            glfwSetWindowSize(m_window, width, height);
+        }
+    }
+
     void moveMouse(const int x, const int y) {
         glfwSetCursorPos(m_window, x, y);
     }
@@ -71,6 +85,7 @@ public:
             std::cerr << "Failed to initialize GLFW\n";
             return false;
         }
+        m_glfwReady = true;
 
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
@@ -79,7 +94,7 @@ public:
         m_window = glfwCreateWindow(m_width, m_height, m_title.c_str(), nullptr, nullptr);
         if (!m_window) {
             std::cerr << "Failed to create GLFW window\n";
-            glfwTerminate();
+            cleanup();
             return false;
         }
 
@@ -88,18 +103,33 @@ public:
 
         if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress))) {
             std::cerr << "Failed to initialize GLAD\n";
+            cleanup();
             return false;
         }
+
+        int fbWidth = m_width;
+        int fbHeight = m_height;
+        glfwGetFramebufferSize(m_window, &fbWidth, &fbHeight);
+        glViewport(0, 0, fbWidth, fbHeight);
 
         setupQuad();
         setupTexture();
         setupCallbacks();
+
+        // 首帧到达前先清一次屏，避免显示未初始化的后缓冲内容
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glfwSwapBuffers(m_window);
 
         return true;
     }
 
     [[nodiscard]] bool shouldClose() const {
         return glfwWindowShouldClose(m_window);
+    }
+
+    void close() {
+        cleanup();
     }
 
     static void setVsync(bool vsync) {
@@ -114,6 +144,11 @@ public:
     void update(const FrameBuffer* pixelData) {
         glfwPollEvents();
 
+        if (pixelData == nullptr || pixelData->width <= 0 || pixelData->height <= 0) {
+            return;
+        }
+
+        glfwMakeContextCurrent(m_window);
         glBindTexture(GL_TEXTURE_2D, m_textureID);
 
         if (m_texWidth != pixelData->width || m_texHeight != pixelData->height) {
@@ -124,7 +159,7 @@ public:
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, m_texWidth, m_texHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         }
 
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, m_width, m_height, GL_RGBA, GL_UNSIGNED_BYTE, pixelData->getBuffer());
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, pixelData->width, pixelData->height, GL_RGBA, GL_UNSIGNED_BYTE, pixelData->getBuffer());
 
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
@@ -145,6 +180,7 @@ private:
     int m_height;
     int m_texWidth = 0;
     int m_texHeight = 0;
+    bool m_glfwReady = false;
     std::string m_title;
     GLFWwindow* m_window = nullptr;
 
@@ -263,17 +299,27 @@ private:
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, m_width, m_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     }
 
-    void cleanup() const {
-        if (m_vao) {
-            glDeleteVertexArrays(1, &m_vao);
-            glDeleteBuffers(1, &m_vbo);
-            glDeleteBuffers(1, &m_ebo);
-            glDeleteTextures(1, &m_textureID);
-            glDeleteProgram(m_shaderProgram);
-        }
+    void cleanup() {
         if (m_window) {
+            glfwMakeContextCurrent(m_window);
+            if (m_shaderProgram) glDeleteProgram(m_shaderProgram);
+            if (m_textureID) glDeleteTextures(1, &m_textureID);
+            if (m_vao) glDeleteVertexArrays(1, &m_vao);
+            if (m_vbo) glDeleteBuffers(1, &m_vbo);
+            if (m_ebo) glDeleteBuffers(1, &m_ebo);
             glfwDestroyWindow(m_window);
+            m_window = nullptr;
         }
-        glfwTerminate();
+        m_shaderProgram = 0;
+        m_textureID = 0;
+        m_vao = 0;
+        m_vbo = 0;
+        m_ebo = 0;
+        m_texWidth = 0;
+        m_texHeight = 0;
+        if (m_glfwReady) {
+            glfwTerminate();
+            m_glfwReady = false;
+        }
     }
 };

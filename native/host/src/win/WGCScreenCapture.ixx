@@ -607,6 +607,10 @@ private:
             }
         }
 
+        // 该线程是进程内最后一个 MTA 时，套间销毁会让 C++/WinRT 缓存的激活工厂失效，
+        // 下一次捕获重新走 get_activation_factory 会解引用悬空指针崩溃；
+        // 先清空激活工厂缓存，再成对反初始化套间
+        winrt::clear_factory_cache();
         if (apartmentReady) {
             winrt::uninit_apartment();
         }
