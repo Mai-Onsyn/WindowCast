@@ -19,3 +19,5 @@ captures
 node_modules/
 native/binaries/
 .*/
+cmake-build-*
+
