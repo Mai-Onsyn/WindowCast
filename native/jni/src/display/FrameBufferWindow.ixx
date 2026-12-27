@@ -13,6 +13,8 @@ export class FramebufferWindow {
     struct MousePosInvokerBase    { virtual ~MousePosInvokerBase() = default;    virtual void invoke(double, double) const = 0; };
     struct MouseButtonInvokerBase { virtual ~MouseButtonInvokerBase() = default; virtual void invoke(int, int, int) const = 0; };
     struct ResizeInvokerBase      { virtual ~ResizeInvokerBase() = default;      virtual void invoke(int, int) const = 0; };
+    struct ScrollInvokerBase      { virtual ~ScrollInvokerBase() = default;      virtual void invoke(double, double) const = 0; };
+    struct FocusInvokerBase       { virtual ~FocusInvokerBase() = default;       virtual void invoke(int) const = 0; };
 
     template<typename F>
     struct KeyInvoker final : KeyInvokerBase {
@@ -42,6 +44,20 @@ export class FramebufferWindow {
         void invoke(int w, int h) const override { lambda(w, h); }
     };
 
+    template<typename F>
+    struct ScrollInvoker final : ScrollInvokerBase {
+        F lambda;
+        ScrollInvoker(F&& f) : lambda(std::forward<F>(f)) {}
+        void invoke(double x, double y) const override { lambda(x, y); }
+    };
+
+    template<typename F>
+    struct FocusInvoker final : FocusInvokerBase {
+        F lambda;
+        FocusInvoker(F&& f) : lambda(std::forward<F>(f)) {}
+        void invoke(int focused) const override { lambda(focused); }
+    };
+
 public:
     FramebufferWindow(const int width, const int height, std::string title)
         : m_width(width), m_height(height), m_title(std::move(title)) {}
@@ -56,6 +72,24 @@ public:
 
     int height() const {
         return m_height;
+    }
+
+    // 窗口客户区尺寸（屏幕坐标单位，GLFW 光标坐标与之同单位）
+    void contentSize(int& outWidth, int& outHeight) const {
+        if (m_window) {
+            glfwGetWindowSize(m_window, &outWidth, &outHeight);
+        } else {
+            outWidth = m_width;
+            outHeight = m_height;
+        }
+    }
+
+    void cursorPos(double& outX, double& outY) const {
+        outX = 0.0;
+        outY = 0.0;
+        if (m_window) {
+            glfwGetCursorPos(m_window, &outX, &outY);
+        }
     }
 
     void resizeTo(const int width, const int height) {
@@ -85,7 +119,6 @@ public:
             std::cerr << "Failed to initialize GLFW\n";
             return false;
         }
-        m_glfwReady = true;
 
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
@@ -140,6 +173,9 @@ public:
     template<typename F> void setMousePosCallback(F&& cb) { m_mousePosCb = std::make_unique<MousePosInvoker<std::decay_t<F>>>(std::forward<F>(cb)); }
     template<typename F> void setMouseButtonCallback(F&& cb) { m_mouseButtonCb = std::make_unique<MouseButtonInvoker<std::decay_t<F>>>(std::forward<F>(cb)); }
     template<typename F> void setResizeCallback(F&& cb) { m_resizeCb = std::make_unique<ResizeInvoker<std::decay_t<F>>>(std::forward<F>(cb)); }
+    template<typename F> void setWindowSizeCallback(F&& cb) { m_windowSizeCb = std::make_unique<ResizeInvoker<std::decay_t<F>>>(std::forward<F>(cb)); }
+    template<typename F> void setScrollCallback(F&& cb) { m_scrollCb = std::make_unique<ScrollInvoker<std::decay_t<F>>>(std::forward<F>(cb)); }
+    template<typename F> void setFocusCallback(F&& cb) { m_focusCb = std::make_unique<FocusInvoker<std::decay_t<F>>>(std::forward<F>(cb)); }
 
     void update(const FrameBuffer* pixelData) {
         glfwPollEvents();
@@ -180,7 +216,6 @@ private:
     int m_height;
     int m_texWidth = 0;
     int m_texHeight = 0;
-    bool m_glfwReady = false;
     std::string m_title;
     GLFWwindow* m_window = nullptr;
 
@@ -193,6 +228,9 @@ private:
     std::unique_ptr<MousePosInvokerBase>    m_mousePosCb;
     std::unique_ptr<MouseButtonInvokerBase> m_mouseButtonCb;
     std::unique_ptr<ResizeInvokerBase>      m_resizeCb;
+    std::unique_ptr<ResizeInvokerBase>      m_windowSizeCb;
+    std::unique_ptr<ScrollInvokerBase>      m_scrollCb;
+    std::unique_ptr<FocusInvokerBase>       m_focusCb;
 
     void setupCallbacks() const {
         glfwSetKeyCallback(m_window, [](GLFWwindow* w, const int k, const int s, const int a, const int m) {
@@ -208,6 +246,21 @@ private:
         glfwSetMouseButtonCallback(m_window, [](GLFWwindow* w, const int b, const int a, const int m) {
             const auto* self = static_cast<FramebufferWindow*>(glfwGetWindowUserPointer(w));
             if (self && self->m_mouseButtonCb) self->m_mouseButtonCb->invoke(b, a, m);
+        });
+
+        glfwSetScrollCallback(m_window, [](GLFWwindow* w, const double x, const double y) {
+            const auto* self = static_cast<FramebufferWindow*>(glfwGetWindowUserPointer(w));
+            if (self && self->m_scrollCb) self->m_scrollCb->invoke(x, y);
+        });
+
+        glfwSetWindowFocusCallback(m_window, [](GLFWwindow* w, const int focused) {
+            const auto* self = static_cast<FramebufferWindow*>(glfwGetWindowUserPointer(w));
+            if (self && self->m_focusCb) self->m_focusCb->invoke(focused);
+        });
+
+        glfwSetWindowSizeCallback(m_window, [](GLFWwindow* w, const int width, const int height) {
+            const auto* self = static_cast<FramebufferWindow*>(glfwGetWindowUserPointer(w));
+            if (self && self->m_windowSizeCb) self->m_windowSizeCb->invoke(width, height);
         });
 
         glfwSetFramebufferSizeCallback(m_window, [](GLFWwindow* w, const int width, const int height) {
@@ -317,9 +370,8 @@ private:
         m_ebo = 0;
         m_texWidth = 0;
         m_texHeight = 0;
-        if (m_glfwReady) {
-            glfwTerminate();
-            m_glfwReady = false;
-        }
+        // 不调用 glfwTerminate：多个控制窗口可能同时存在，
+        // glfwTerminate 会销毁进程内所有窗口（包括其它线程创建的窗口）。
+        // GLFW 保持初始化状态直到进程退出即可。
     }
 };

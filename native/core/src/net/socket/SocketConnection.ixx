@@ -52,6 +52,10 @@ export class SocketConnection {
     }
 
     void attach(const SOCKET s) {
+        constexpr BOOL nodelay = TRUE;
+        setsockopt(s, IPPROTO_TCP, TCP_NODELAY,
+                   reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+
         is.setStopToken(stopToken);
         os.setStopToken(stopToken);
         is.bindSocket(s);

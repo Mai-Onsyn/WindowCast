@@ -30,8 +30,26 @@ public:
     bool start(const uint64_t hwndValue) {
         if (hwndValue == 0) return false;
         const HWND hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwndValue));
-        if (!IsWindow(hwnd) || IsIconic(hwnd)) return false;
-        if (captures.contains(hwndValue)) return false;
+        if (!IsWindow(hwnd) || IsIconic(hwnd)) {
+            Log::warn("Cannot start window capture: %d (invalid or minimized)", hwndValue);
+            return false;
+        }
+
+        // 清理目标窗口已销毁的残留捕获，避免旧会话占用资源或干扰后续初始化
+        for (auto it = captures.begin(); it != captures.end();) {
+            const HWND existing = reinterpret_cast<HWND>(static_cast<uintptr_t>(it->first));
+            if (IsWindow(existing)) {
+                ++it;
+            } else {
+                Log::info("Dropping stale window capture: %d", it->first);
+                it = captures.erase(it);
+            }
+        }
+
+        if (captures.contains(hwndValue)) {
+            Log::warn("Window capture already running: %d", hwndValue);
+            return false;
+        }
 
         auto capture = std::make_unique<WGCScreenCapture>();
         if (!capture->initialize() || !capture->startWindowCapture(hwnd)) {
@@ -57,6 +75,14 @@ public:
 
         const auto it = captures.find(hwndValue);
         if (it == captures.end()) return FrameResult::NOT_CASTING;
+
+        // 目标窗口已销毁：立即清理并上报关闭，不依赖 WGC 的 Closed 事件
+        const HWND hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwndValue));
+        if (!IsWindow(hwnd)) {
+            Log::info("Target window gone, closing capture: %d", hwndValue);
+            captures.erase(it);
+            return FrameResult::CLOSED;
+        }
 
         CaptureResult result = CaptureResult::INVALID_STATUS;
         out = it->second->getFrame(result);

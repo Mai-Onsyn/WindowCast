@@ -9,6 +9,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <ranges>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -22,36 +23,36 @@ import net.Command;
 import stream.DataInputStream;
 import stream.OutputStream;
 
+using namespace  std;
+
 // ===================== 会话（共享一个 SocketClient） =====================
 
-namespace {
-    std::mutex g_sessionMutex;
-    std::shared_ptr<SocketClient> g_client;
+mutex SESSION_MUTEX;
+shared_ptr<SocketClient> CLIENT;
 
-    std::shared_ptr<SocketClient> acquireClient() {
-        std::lock_guard lock(g_sessionMutex);
-        return g_client;
-    }
-
-    std::string jstringToUtf8(JNIEnv* env, jstring str) {
-        if (str == nullptr) return {};
-        const char* chars = env->GetStringUTFChars(str, nullptr);
-        if (chars == nullptr) return {};
-        std::string result(chars);
-        env->ReleaseStringUTFChars(str, chars);
-        return result;
-    }
-
-    jstring utf8ToJstring(JNIEnv* env, const std::string& str) {
-        return env->NewStringUTF(str.c_str());
-    }
-
-    // ===================== 窗口句柄注册表 =====================
-
-    std::mutex g_windowsMutex;
-    std::unordered_map<jlong, std::unique_ptr<WindowApplication>> g_windows;
-    std::atomic<jlong> g_nextWindowId{1};
+shared_ptr<SocketClient> acquireClient() {
+    lock_guard lock(SESSION_MUTEX);
+    return CLIENT;
 }
+
+string jstringToUtf8(JNIEnv* env, jstring str) {
+    if (str == nullptr) return {};
+    const char* chars = env->GetStringUTFChars(str, nullptr);
+    if (chars == nullptr) return {};
+    string result(chars);
+    env->ReleaseStringUTFChars(str, chars);
+    return result;
+}
+
+jstring utf8ToJstring(JNIEnv* env, const string& str) {
+    return env->NewStringUTF(str.c_str());
+}
+
+// ===================== 窗口句柄注册表 =====================
+
+mutex WINDOWS_MUTEX;
+unordered_map<jlong, unique_ptr<WindowApplication>> WINDOWS;
+atomic<jlong> NEXT_WINDOW_ID{1};
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) {
     if (!SocketConnection::GLOBAL_INITIALIZED) {
@@ -64,21 +65,21 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) {
 }
 
 JNIEXPORT void JNICALL JNI_OnUnload(JavaVM*, void*) {
-    std::unordered_map<jlong, std::unique_ptr<WindowApplication>> windows;
+    unordered_map<jlong, unique_ptr<WindowApplication>> windows;
     {
-        std::lock_guard lock(g_windowsMutex);
-        windows.swap(g_windows);
+        lock_guard lock(WINDOWS_MUTEX);
+        windows.swap(WINDOWS);
     }
-    for (auto& [id, app] : windows) {
+    for (auto& app: windows | views::values) {
         if (app) app->close();
     }
     windows.clear();
 
-    std::shared_ptr<SocketClient> client;
+    shared_ptr<SocketClient> client;
     {
-        std::lock_guard lock(g_sessionMutex);
-        client = std::move(g_client);
-        g_client.reset();
+        lock_guard lock(SESSION_MUTEX);
+        client = move(CLIENT);
+        CLIENT.reset();
     }
     if (client) client->stop();
 
@@ -91,45 +92,45 @@ JNIEXPORT void JNICALL JNI_OnUnload(JavaVM*, void*) {
 
 JNIEXPORT jboolean JNICALL Java_mai_1onsyn_windowcast_jni_RemoteControl_buildConnection
 (JNIEnv* env, jclass, jstring host, jint port) {
-    const std::string hostStr = jstringToUtf8(env, host);
+    const string hostStr = jstringToUtf8(env, host);
     if (hostStr.empty() || port <= 0 || port > 65535) {
-        return JNI_FALSE;
+        return false;
     }
 
     try {
-        auto client = std::make_shared<SocketClient>(hostStr, static_cast<uint16_t>(port));
+        auto client = make_shared<SocketClient>(hostStr, static_cast<uint16_t>(port));
         if (!client->start()) {
             Log::error("Failed to connect to %s:%d", hostStr.c_str(), static_cast<int>(port));
-            return JNI_FALSE;
+            return false;
         }
 
-        std::shared_ptr<SocketClient> old;
+        shared_ptr<SocketClient> old;
         {
-            std::lock_guard lock(g_sessionMutex);
-            old = std::move(g_client);
-            g_client = std::move(client);
+            lock_guard lock(SESSION_MUTEX);
+            old = move(CLIENT);
+            CLIENT = move(client);
         }
         if (old) old->stop();
-        return JNI_TRUE;
-    } catch (const std::exception& e) {
+        return true;
+    } catch (const exception& e) {
         Log::error("buildConnection error: %s", e.what());
-        return JNI_FALSE;
+        return false;
     }
 }
 
 JNIEXPORT jboolean JNICALL Java_mai_1onsyn_windowcast_jni_RemoteControl_isConnected
 (JNIEnv*, jclass) {
     auto client = acquireClient();
-    return client && client->isRunning() ? JNI_TRUE : JNI_FALSE;
+    return client && client->isRunning();
 }
 
 JNIEXPORT void JNICALL Java_mai_1onsyn_windowcast_jni_RemoteControl_closeConnection
 (JNIEnv*, jclass) {
-    std::shared_ptr<SocketClient> client;
+    shared_ptr<SocketClient> client;
     {
-        std::lock_guard lock(g_sessionMutex);
-        client = std::move(g_client);
-        g_client.reset();
+        lock_guard lock(SESSION_MUTEX);
+        client = move(CLIENT);
+        CLIENT.reset();
     }
     if (client) client->stop();
 }
@@ -145,14 +146,14 @@ JNIEXPORT jstring JNICALL Java_mai_1onsyn_windowcast_jni_RemoteControl_queryWind
 (JNIEnv* env, jclass, jlong hwnd) {
     auto client = acquireClient();
     if (!client) return utf8ToJstring(env, "");
-    return utf8ToJstring(env, client->queryWindow(static_cast<int64_t>(hwnd)));
+    return utf8ToJstring(env, client->queryWindow(hwnd));
 }
 
 JNIEXPORT jstring JNICALL Java_mai_1onsyn_windowcast_jni_RemoteControl_queryActive
 (JNIEnv* env, jclass, jlong hwnd) {
     auto client = acquireClient();
     if (!client) return utf8ToJstring(env, "");
-    return utf8ToJstring(env, client->queryActive(static_cast<int64_t>(hwnd)));
+    return utf8ToJstring(env, client->queryActive(hwnd));
 }
 
 // ===================== MonitorWindow =====================
@@ -160,15 +161,15 @@ JNIEXPORT jstring JNICALL Java_mai_1onsyn_windowcast_jni_RemoteControl_queryActi
 JNIEXPORT jboolean JNICALL Java_mai_1onsyn_windowcast_jni_MonitorWindow_start
 (JNIEnv*, jclass, jlong hwnd) {
     auto client = acquireClient();
-    if (!client) return JNI_FALSE;
-    return client->startWindowCast(static_cast<int64_t>(hwnd)) ? JNI_TRUE : JNI_FALSE;
+    if (!client) return false;
+    return client->startWindowCast(hwnd);
 }
 
 JNIEXPORT jboolean JNICALL Java_mai_1onsyn_windowcast_jni_MonitorWindow_close
 (JNIEnv*, jclass, jlong hwnd) {
     auto client = acquireClient();
-    if (!client) return JNI_FALSE;
-    return client->stopWindowCast(static_cast<int64_t>(hwnd)) ? JNI_TRUE : JNI_FALSE;
+    if (!client) return false;
+    return client->stopWindowCast(hwnd);
 }
 
 // ===================== WindowApplication =====================
@@ -182,24 +183,24 @@ JNIEXPORT jlong JNICALL Java_mai_1onsyn_windowcast_jni_WindowApplication_create
     }
 
     try {
-        std::string titleStr = jstringToUtf8(env, title);
+        string titleStr = jstringToUtf8(env, title);
         if (titleStr.empty()) titleStr = "WindowCast";
         const int w = width > 0 ? width : 1280;
         const int h = height > 0 ? height : 720;
 
-        auto app = std::make_unique<WindowApplication>(client, static_cast<int64_t>(hwnd), std::move(titleStr), w, h);
+        auto app = make_unique<WindowApplication>(client, static_cast<int64_t>(hwnd), move(titleStr), w, h);
         if (!app->start()) {
             Log::error("WindowApplication.create: failed to initialize window");
             return 0;
         }
 
-        const jlong handle = g_nextWindowId.fetch_add(1, std::memory_order_relaxed);
+        const jlong handle = NEXT_WINDOW_ID.fetch_add(1, memory_order_relaxed);
         {
-            std::lock_guard lock(g_windowsMutex);
-            g_windows.emplace(handle, std::move(app));
+            lock_guard lock(WINDOWS_MUTEX);
+            WINDOWS.emplace(handle, move(app));
         }
         return handle;
-    } catch (const std::exception& e) {
+    } catch (const exception& e) {
         Log::error("WindowApplication.create error: %s", e.what());
         return 0;
     }
@@ -207,23 +208,23 @@ JNIEXPORT jlong JNICALL Java_mai_1onsyn_windowcast_jni_WindowApplication_create
 
 JNIEXPORT void JNICALL Java_mai_1onsyn_windowcast_jni_WindowApplication_close
 (JNIEnv*, jclass, jlong handle) {
-    std::unique_ptr<WindowApplication> app;
+    unique_ptr<WindowApplication> app;
     {
-        std::lock_guard lock(g_windowsMutex);
-        const auto it = g_windows.find(handle);
-        if (it == g_windows.end()) return;
-        app = std::move(it->second);
-        g_windows.erase(it);
+        lock_guard lock(WINDOWS_MUTEX);
+        const auto it = WINDOWS.find(handle);
+        if (it == WINDOWS.end()) return;
+        app = move(it->second);
+        WINDOWS.erase(it);
     }
     if (app) app->close();
 }
 
 JNIEXPORT jboolean JNICALL Java_mai_1onsyn_windowcast_jni_WindowApplication_isOpen
 (JNIEnv*, jclass, jlong handle) {
-    std::lock_guard lock(g_windowsMutex);
-    const auto it = g_windows.find(handle);
-    if (it == g_windows.end() || !it->second) return JNI_FALSE;
-    return it->second->isOpen() ? JNI_TRUE : JNI_FALSE;
+    lock_guard lock(WINDOWS_MUTEX);
+    const auto it = WINDOWS.find(handle);
+    if (it == WINDOWS.end() || !it->second) return false;
+    return it->second->isOpen();
 }
 
 // ===================== TestConnection =====================
@@ -250,7 +251,7 @@ int jm() {
     }
 
     DataInputStream queryPkg = PackageEncoder::encodePackage(
-        Command::REQUEST_HWND_LIST,
+        REQUEST_HWND_LIST,
         nullptr,
         0);
     if (!sendPackage(conn, queryPkg)) {
@@ -265,7 +266,7 @@ int jm() {
     uint8_t buffer[64000];
     pkg.dataInput->readExact(buffer, pkg.dataInput->available());
     buffer[pkg.dataInput->totalLength()] = '\0';
-    std::cout << buffer << std::endl;
+    cout << buffer << endl;
 
     DataInputStream closePkg = PackageEncoder::encodePackage(Command::CLOSE, nullptr, 0);
     if (!sendPackage(conn, closePkg)) {

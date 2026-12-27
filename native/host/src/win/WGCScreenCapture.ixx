@@ -59,6 +59,30 @@ inline GlobalState& globalState() {
     return state;
 }
 
+// 保持一个常驻 MTA 线程存活到进程退出。
+// 如果进程里最后一个 MTA 线程退出（RoUninitialize），WinRT 套间会被销毁，
+// 之后新的线程再次 init_apartment 并创建捕获会话可能失败或被置为 RPC_E_CHANGED_MODE。
+inline void ensureProcessApartment() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        std::thread([ready] {
+            try {
+                winrt::init_apartment(winrt::apartment_type::multi_threaded);
+            } catch (...) {
+            }
+            if (ready) {
+                SetEvent(ready);
+            }
+            // 阻塞到进程结束，保持 MTA 存活（ready 事件句柄随之留给进程生命周期，不关闭以避免竞态）
+            WaitForSingleObject(GetCurrentProcess(), INFINITE);
+        }).detach();
+        if (ready) {
+            WaitForSingleObject(ready, 5000);
+        }
+    });
+}
+
 inline HRESULT createStagingTexture(ID3D11Device* device, const int width, const int height,
                                     ComPtr<ID3D11Texture2D>& out) {
     D3D11_TEXTURE2D_DESC desc{};
@@ -107,11 +131,18 @@ export class WGCScreenCapture final : public ScreenCapture {
     std::unique_ptr<TripleBuffer> tripleBuffer;
     int width = 0;
     int height = 0;
+    // 窗口模式下捕获的目标窗口句柄；显示器模式为 nullptr
+    HWND captureHwnd = nullptr;
     bool initialized = false;
     bool acquired = false;
     bool validFrame = false;
     std::atomic<bool> stopRequested{ false };
     std::atomic<bool> targetClosed{ false };
+
+    bool isTargetGone() const noexcept {
+        if (targetClosed.load()) return true;
+        return captureHwnd != nullptr && IsWindow(captureHwnd) == FALSE;
+    }
 
 public:
     WGCScreenCapture() = default;
@@ -125,6 +156,7 @@ public:
      * 硬件设备创建失败会自动回滚并回退到 WARP 软件设备。
      */
     static bool initializeGlobal() {
+        wgc_detail::ensureProcessApartment();
         auto& g = wgc_detail::globalState();
         std::lock_guard lock(g.initMutex);
         if (g.device && g.context) {
@@ -231,6 +263,14 @@ public:
             result = CaptureResult::INVALID_STATUS;
             return nullptr;
         }
+        // 目标窗口已销毁则直接报告关闭，不等待采集线程/事件通知
+        if (captureHwnd != nullptr && IsWindow(captureHwnd) == FALSE) {
+            targetClosed.store(true);
+            result = CaptureResult::CLOSED;
+            lock.unlock();
+            cv.notify_all();
+            return nullptr;
+        }
 
         // 非阻塞：首帧未到达时返回 OLD_FRAME，由客户端继续轮询
         if (state != State::Running) {
@@ -328,6 +368,7 @@ private:
             validFrame = false;
             width = 0;
             height = 0;
+            captureHwnd = monitorMode ? nullptr : hwnd;
             tripleBuffer.reset();
             state = State::Starting;
         }
@@ -388,14 +429,17 @@ private:
 
         bool apartmentReady = false;
         bool started = false;
+        const char* stage = "init_apartment";
         try {
             winrt::init_apartment(winrt::apartment_type::multi_threaded);
             apartmentReady = true;
 
+            stage = "check_supported";
             if (!GraphicsCaptureSession::IsSupported()) {
                 throw winrt::hresult_error(E_FAIL);
             }
 
+            stage = "acquire_d3d_device";
             ComPtr<ID3D11Device> device;
             ComPtr<ID3D11DeviceContext> context;
             {
@@ -408,6 +452,7 @@ private:
                 throw winrt::hresult_error(E_UNEXPECTED);
             }
 
+            stage = "create_winrt_device";
             ComPtr<IDXGIDevice> dxgiDevice;
             winrt::check_hresult(device.As(&dxgiDevice));
 
@@ -420,6 +465,7 @@ private:
                 winrt::guid_of<IDirect3DDevice>(),
                 reinterpret_cast<void**>(winrt::put_abi(winrtDev))));
 
+            stage = "create_capture_item";
             GraphicsCaptureItem item{ nullptr };
             auto interop = winrt::get_activation_factory<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
             if (monitorMode) {
@@ -465,20 +511,28 @@ private:
             int curW = initialSize.Width;
             int curH = initialSize.Height;
 
+            stage = "create_frame_pool";
             auto pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
                 winrtDev, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, initialSize);
+            stage = "create_capture_session";
             auto session = pool.CreateCaptureSession(item);
 
             auto closedRevoker = item.Closed(winrt::auto_revoke,
                 [this](const GraphicsCaptureItem&, const winrt::Windows::Foundation::IInspectable&) {
-                    targetClosed.store(true);
+                    {
+                        // 与 cv.wait 共用锁，避免丢失唤醒
+                        std::lock_guard lock(mtx);
+                        targetClosed.store(true);
+                    }
                     cv.notify_all();
                 });
 
+            stage = "create_staging_texture";
             ComPtr<ID3D11Texture2D> staging;
             winrt::check_hresult(wgc_detail::createStagingTexture(device.Get(), curW, curH, staging));
 
             auto tb = std::make_unique<TripleBuffer>(curW, curH);
+            stage = "start_capture";
             session.StartCapture();
             {
                 std::lock_guard lock(mtx);
@@ -492,7 +546,7 @@ private:
             started = true;
             signal(true);
 
-            while (!stopRequested.load() && !targetClosed.load()) {
+            while (!stopRequested.load() && !isTargetGone()) {
                 wgc_detail::FrameGuard holder;
                 holder.frame = pool.TryGetNextFrame();
                 if (!holder.frame) {
@@ -511,21 +565,24 @@ private:
                     const int newW = frameSize.Width;
                     const int newH = frameSize.Height;
 
-                    std::unique_lock lock(mtx);
-                    curW = newW;
-                    curH = newH;
-                    width = newW;
-                    height = newH;
-                    validFrame = false;
-                    cv.notify_all();
+                    {
+                        std::unique_lock lock(mtx);
+                        curW = newW;
+                        curH = newH;
+                        width = newW;
+                        height = newH;
+                        validFrame = false;
+                        cv.notify_all();
 
-                    cv.wait(lock, [&] {
-                        return !acquired || stopRequested.load() || targetClosed.load();
-                    });
-                    if (stopRequested.load() || targetClosed.load()) {
-                        break;
+                        cv.wait(lock, [&] {
+                            return !acquired || stopRequested.load() || isTargetGone();
+                        });
+                        if (stopRequested.load() || isTargetGone()) {
+                            break;
+                        }
                     }
 
+                    // 重建帧池等操作不持有 mtx，避免阻塞 getFrame/dispose
                     pool.Recreate(winrtDev, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, frameSize);
                     winrt::check_hresult(wgc_detail::createStagingTexture(device.Get(), curW, curH, staging));
                     if (tripleBuffer) {
@@ -585,32 +642,31 @@ private:
             closedRevoker.revoke();
             session.Close();
             pool.Close();
+            Log::info("WGC capture loop ended (stop=%b closed=%b)", stopRequested.load(), isTargetGone());
             setEndState(true);
         } catch (const winrt::hresult_error& e) {
-            Log::error("WGC worker failed: HRESULT %d",
+            Log::error("WGC worker failed at %s: HRESULT %d", stage,
                        static_cast<int>(static_cast<HRESULT>(e.code())));
             setEndState(started);
             if (!started) {
                 signal(false);
             }
         } catch (const std::exception& e) {
-            Log::error("WGC worker failed: %s", e.what());
+            Log::error("WGC worker failed at %s: %s", stage, e.what());
             setEndState(started);
             if (!started) {
                 signal(false);
             }
         } catch (...) {
-            Log::error("WGC worker failed: unknown error");
+            Log::error("WGC worker failed at %s: unknown error", stage);
             setEndState(started);
             if (!started) {
                 signal(false);
             }
         }
 
-        // 该线程是进程内最后一个 MTA 时，套间销毁会让 C++/WinRT 缓存的激活工厂失效，
-        // 下一次捕获重新走 get_activation_factory 会解引用悬空指针崩溃；
-        // 先清空激活工厂缓存，再成对反初始化套间
-        winrt::clear_factory_cache();
+        // 进程级 MTA 由常驻线程保活，这里只需归还当前线程的初始化引用，
+        // 不会触发套间销毁，因此无需清空 C++/WinRT 的激活工厂缓存
         if (apartmentReady) {
             winrt::uninit_apartment();
         }

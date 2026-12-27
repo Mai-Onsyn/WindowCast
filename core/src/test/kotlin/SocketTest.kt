@@ -8,7 +8,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class SocketTest {
-    private val host = "127.0.0.1"
+    private val host = "192.168.44.132"
     private val port = 36676
 
     @Test

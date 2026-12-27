@@ -10,10 +10,6 @@ import buffer.FrameBuffer;
 import util.Thread;
 import util.Logger;
 
-/**
- * 通过共享的 SocketClient 持续拉取指定窗口的画面，写入 TripleBuffer。
- * 窗口线程通过 getDisplayBuffer/releaseDisplayBuffer 取最新帧显示。
- */
 export class RemoteRenderer {
     std::shared_ptr<SocketClient> client;
     int64_t hwnd = 0;
@@ -21,6 +17,7 @@ export class RemoteRenderer {
     TripleBuffer buffer{1, 1};
     std::unique_ptr<Thread> worker;
     std::atomic<bool> stopFlag{false};
+    std::atomic<bool> remoteClosed{false};
     bool firstFrameLogged = false;
 
     void run(const StopToken& st) {
@@ -29,15 +26,24 @@ export class RemoteRenderer {
 
         while (!st.stop_requested() && !stopFlag.load(std::memory_order_acquire)) {
             FrameBuffer* fb = buffer.getRenderBuffer();
-            if (client && client->requestFrame(hwnd, *fb)) {
+            const FrameStatus status = client
+                                           ? client->requestFrame(hwnd, *fb)
+                                           : FrameStatus::ERROR;
+            if (status == FrameStatus::RECEIVED) {
                 buffer.commit();
                 if (!firstFrameLogged) {
                     firstFrameLogged = true;
                     Log::info("RemoteRenderer: first frame received (%dx%d) for hwnd=%lld",
                               fb->width, fb->height, static_cast<long long>(hwnd));
                 }
+            } else if (status == FrameStatus::CLOSED || status == FrameStatus::ERROR) {
+                // 目标窗口已关闭/共享停止，或连接已断开：退出拉流并通知窗口关闭
+                Log::info("RemoteRenderer: frame stream ended (status=%d), hwnd=%lld",
+                          static_cast<int>(status), static_cast<long long>(hwnd));
+                remoteClosed.store(true, std::memory_order_release);
+                break;
             }
-            // 空帧或出错：requestFrame 不会动已提交的显示内容，继续下一轮即可
+            // 空帧：requestFrame 不会动已提交的显示内容，继续下一轮即可
             Thread::sleep(intervalMs);
         }
     }
@@ -67,6 +73,10 @@ public:
             worker->join();
             worker.reset();
         }
+    }
+
+    [[nodiscard]] bool isRemoteClosed() const {
+        return remoteClosed.load(std::memory_order_acquire);
     }
 
     [[nodiscard]] FrameBuffer* getDisplayBuffer(bool* isNew = nullptr) {
