@@ -33,14 +33,13 @@ export enum class FrameStatus {
 export class SocketClient {
     SocketConnection conn;
     std::mutex mtx;
-    // 只保护 socket 写入；CONTROL 在等待帧响应期间也能立即发出
     std::mutex writeMtx;
     std::atomic<bool> running{false};
     JpegDecoder jpegDecoder;
     std::vector<uint8_t> compressed;
 
     static void encodeHwnd(const int64_t hwnd, uint8_t out[8]) {
-        uint64_t v = static_cast<uint64_t>(hwnd);
+        auto v = static_cast<uint64_t>(hwnd);
         if constexpr (std::endian::native == std::endian::little) {
             v = std::byteswap(v);
         }
@@ -128,26 +127,26 @@ public:
         std::lock_guard lock(mtx);
         if (!running.load(std::memory_order_acquire)) return true;
 
-        DataInputStream closePkg = PackageEncoder::encodePackage(Command::CLOSE, nullptr, 0);
+        DataInputStream closePkg = PackageEncoder::encodePackage(CLOSE, nullptr, 0);
         const bool sent = sendPackage(closePkg);
         conn.close();
         running.store(false, std::memory_order_release);
         return sent;
     }
 
-    bool isRunning() {
+    bool isRunning() const {
         return running.load(std::memory_order_acquire);
     }
 
-    // 发送控制指令（无回执，不等待帧响应，任意线程可调用）
     bool sendControl(const string& json) {
         if (!running.load(std::memory_order_acquire)) return false;
         if (json.empty() || json.size() > 4096) return false;
 
         DataInputStream pkg = PackageEncoder::encodePackage(
-            Command::CONTROL,
+            CONTROL,
             reinterpret_cast<uint8_t*>(const_cast<char*>(json.data())),
-            json.size());
+            json.size()
+        );
         if (!sendPackage(pkg)) {
             Log::error("Failed to send CONTROL package");
             return false;
@@ -158,7 +157,7 @@ public:
     string listWindows() {
         std::lock_guard lock(mtx);
         string body;
-        if (!exchange(Command::REQUEST_HWND_LIST, nullptr, 0, body)) return {};
+        if (!exchange(REQUEST_HWND_LIST, nullptr, 0, body)) return {};
         return body;
     }
 
@@ -167,7 +166,7 @@ public:
         uint8_t payload[8];
         encodeHwnd(hwnd, payload);
         string body;
-        if (!exchange(Command::QUERY_HWND, payload, sizeof(payload), body)) return {};
+        if (!exchange(QUERY_HWND, payload, sizeof(payload), body)) return {};
         return body;
     }
 
@@ -176,7 +175,7 @@ public:
         uint8_t payload[8];
         encodeHwnd(hwnd, payload);
         string body;
-        if (!exchange(Command::QUERY_ACTIVE, payload, sizeof(payload), body)) return {};
+        if (!exchange(QUERY_ACTIVE, payload, sizeof(payload), body)) return {};
         return body;
     }
 
@@ -185,7 +184,7 @@ public:
         uint8_t payload[8];
         encodeHwnd(hwnd, payload);
         string body;
-        if (!exchange(Command::START_WINDOW_CAST, payload, sizeof(payload), body)) return false;
+        if (!exchange(START_WINDOW_CAST, payload, sizeof(payload), body)) return false;
         return parseResult(body);
     }
 
@@ -194,7 +193,7 @@ public:
         uint8_t payload[8];
         encodeHwnd(hwnd, payload);
         string body;
-        if (!exchange(Command::STOP_WINDOW_CAST, payload, sizeof(payload), body)) return false;
+        if (!exchange(STOP_WINDOW_CAST, payload, sizeof(payload), body)) return false;
         return parseResult(body);
     }
 
@@ -204,9 +203,9 @@ public:
 
         uint8_t payload[8];
         encodeHwnd(hwnd, payload);
-        DataInputStream req = PackageEncoder::encodePackage(Command::REQUEST_FRAME, payload, sizeof(payload));
+        DataInputStream req = PackageEncoder::encodePackage(REQUEST_FRAME, payload, sizeof(payload));
         if (!sendPackage(req)) {
-            Log::error("Failed to send package: %d", static_cast<int>(Command::REQUEST_FRAME));
+            Log::error("Failed to send package: %d", static_cast<int>(REQUEST_FRAME));
             abortConnection();
             return FrameStatus::ERROR;
         }
@@ -217,7 +216,7 @@ public:
             abortConnection();
             return FrameStatus::ERROR;
         }
-        if (pkg.cmd != Command::REQUEST_FRAME || pkg.pkgLen < 4) {
+        if (pkg.cmd != REQUEST_FRAME || pkg.pkgLen < 4) {
             Log::error("requestFrame: unexpected response cmd=%d pkgLen=%d",
                        static_cast<int>(pkg.cmd), pkg.pkgLen);
             abortConnection();
@@ -225,7 +224,7 @@ public:
         }
         DataInputStream& in = *pkg.dataInput;
 
-        // 响应体：[4字节大端json长度][json][帧像素]
+        // 响应体 [4字节大端json长度][json][帧像素]
         uint8_t lenBytes[4];
         if (!in.readExact(lenBytes, sizeof(lenBytes))) {
             Log::error("requestFrame: failed to read json length");
@@ -267,7 +266,7 @@ public:
             parsed = false;
         }
         if (!parsed || width < 0 || height < 0 || size < 0) {
-            Log::error("requestFrame: invalid header width=%lld height=%lld size=%lld json=%s",
+            Log::error("requestFrame: invalid header width=%d height=%d size=%d json=%s",
                        width, height, size, jsonStr.c_str());
             abortConnection();
             return FrameStatus::ERROR;
@@ -279,14 +278,14 @@ public:
 
         const int64_t remaining = static_cast<int64_t>(pkg.pkgLen) - 4 - static_cast<int64_t>(jsonLen);
         if (size != remaining) {
-            Log::error("requestFrame: size mismatch, header size=%lld remaining=%lld",
+            Log::error("requestFrame: size mismatch, header size=%d remaining=%d",
                        size, remaining);
             abortConnection();
             return FrameStatus::ERROR;
         }
 
         if (size == 0) {
-            // 空帧：{width:0, height:0, size:0}，无像素数据
+            // 空帧 {width:0, height:0, size:0} 无像素数据
             if (width != 0 || height != 0) {
                 Log::error("requestFrame: empty frame with non-zero dims %dx%d", width, height);
                 abortConnection();
@@ -297,13 +296,13 @@ public:
 
         constexpr int64_t intMax = std::numeric_limits<int>::max();
         if (width == 0 || height == 0 || width > intMax || height > intMax) {
-            Log::error("requestFrame: invalid frame dims %lldx%lld", width, height);
+            Log::error("requestFrame: invalid frame dims %dx%d", width, height);
             abortConnection();
             return FrameStatus::ERROR;
         }
         const int64_t pixels = width * height;
         if (pixels > intMax / 4) {
-            Log::error("requestFrame: frame too large %lldx%lld", width, height);
+            Log::error("requestFrame: frame too large %dx%d", width, height);
             abortConnection();
             return FrameStatus::ERROR;
         }
@@ -311,7 +310,7 @@ public:
         if (format == "jpeg") {
             compressed.resize(static_cast<size_t>(size));
             if (!in.readExact(compressed.data(), compressed.size())) {
-                Log::error("requestFrame: failed to read %lld bytes of jpeg data", size);
+                Log::error("requestFrame: failed to read %d bytes of jpeg data", size);
                 abortConnection();
                 return FrameStatus::ERROR;
             }
@@ -333,13 +332,12 @@ public:
                     fb.resize(static_cast<int>(width), static_cast<int>(height));
                 }
             } catch (const std::bad_alloc&) {
-                Log::error("requestFrame: failed to allocate frame buffer %lldx%lld", width, height);
+                Log::error("requestFrame: failed to allocate frame buffer %dx%d", width, height);
                 abortConnection();
                 return FrameStatus::ERROR;
             }
 
-            if (!jpegDecoder.decode(compressed.data(), compressed.size(),
-                                    fb.getBuffer(), fb.width, fb.height)) {
+            if (!jpegDecoder.decode(compressed.data(), compressed.size(), fb.getBuffer(), fb.width, fb.height)) {
                 Log::error("requestFrame: jpeg decode failed: %s", jpegDecoder.lastError());
                 abortConnection();
                 return FrameStatus::ERROR;
@@ -354,7 +352,7 @@ public:
         }
 
         if (pixels * 4 != size) {
-            Log::error("requestFrame: pixel data mismatch %lldx%lld size=%lld", width, height, size);
+            Log::error("requestFrame: pixel data mismatch %dx%d size=%d", width, height, size);
             abortConnection();
             return FrameStatus::ERROR;
         }
@@ -364,13 +362,13 @@ public:
                 fb.resize(static_cast<int>(width), static_cast<int>(height));
             }
         } catch (const std::bad_alloc&) {
-            Log::error("requestFrame: failed to allocate frame buffer %lldx%lld", width, height);
+            Log::error("requestFrame: failed to allocate frame buffer %dx%d", width, height);
             abortConnection();
             return FrameStatus::ERROR;
         }
 
         if (!in.readExact(fb.getBuffer(), static_cast<size_t>(size))) {
-            Log::error("requestFrame: failed to read %lld bytes of pixel data", size);
+            Log::error("requestFrame: failed to read %d bytes of pixel data", size);
             abortConnection();
             return FrameStatus::ERROR;
         }

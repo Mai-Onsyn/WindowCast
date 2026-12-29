@@ -76,7 +76,7 @@ static bool isCloaked(const HWND hwnd) {
 }
 
 static void fillWindowInfo(const HWND hwnd, WindowInfo& info) {
-    info.hwnd = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(hwnd));
+    info.hwnd = reinterpret_cast<uintptr_t>(hwnd);
     info.title = wideToUtf8(getWindowText(hwnd));
     info.className = wideToUtf8(getClassName(hwnd));
 

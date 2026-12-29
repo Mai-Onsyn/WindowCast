@@ -15,13 +15,10 @@ import net.Command;
 
 using std::string;
 
-constexpr size_t BUFFER_SIZE = 1024 * 64;
-
 export class SocketServer {
     SocketConnection conn;
 
     Thread* receiveThread = nullptr;
-    uint8_t* buffer = nullptr;
 
     bool running = false;
 public:
@@ -35,7 +32,6 @@ public:
             if (!SocketConnection::initializeWinSocks()) return false;
         }
         if (!conn.listen()) return false;
-        buffer = new uint8_t[BUFFER_SIZE];
 
         receiveThread = new BasicThread([this](const StopToken& st) { receiveBody(st); });
         receiveThread->start();
@@ -87,8 +83,6 @@ public:
             receiveThread = nullptr;
         }
         conn.close();
-        delete[] buffer;
-        buffer = nullptr;
         running = false;
     }
 };

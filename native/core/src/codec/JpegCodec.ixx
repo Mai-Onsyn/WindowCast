@@ -12,7 +12,6 @@ export class JpegEncoder {
 
 public:
     static constexpr int QUALITY = 80;
-    // 屏幕/文字内容用 4:4:4 保持文字边缘清晰；带宽紧张时可改 TJSAMP_420
     static constexpr int SUBSAMP = TJSAMP_444;
 
     JpegEncoder() {
@@ -32,8 +31,8 @@ public:
     }
 
     /**
-     * 把 BGRA 像素编码为 JPEG。输入缓冲由调用方持有且在本对象生命周期内有效。
-     * 成功后通过 data()/size() 取结果，下次 encode 前有效。
+     * BGRA -> JPEG
+     * results in data()/size()
      */
     bool encode(const uint8_t* bgra, const int width, const int height) noexcept {
         if (!handle || !bgra || width <= 0 || height <= 0) return false;
@@ -56,7 +55,7 @@ public:
     }
 
     [[nodiscard]] size_t size() const noexcept {
-        return static_cast<size_t>(jpegSize);
+        return jpegSize;
     }
 
     [[nodiscard]] const char* lastError() const noexcept {
@@ -84,7 +83,6 @@ public:
         return handle != nullptr;
     }
 
-    /** 读取 JPEG 真实宽高，用于和协议头里的尺寸做校验 */
     [[nodiscard]] bool readSize(
         const uint8_t* jpeg,
         const size_t size,
@@ -99,7 +97,6 @@ public:
                    &width, &height, &subsamp, &colorspace) == 0;
     }
 
-    /** 解码到 RGBA 像素缓冲（每像素 4 字节），尺寸由调用方保证与 JPEG 一致 */
     [[nodiscard]] bool decode(
         const uint8_t* jpeg,
         const size_t size,

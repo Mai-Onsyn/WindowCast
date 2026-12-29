@@ -1,6 +1,4 @@
-import mai_onsyn.windowcast.jni.MonitorWindow
 import mai_onsyn.windowcast.jni.RemoteControl
-import mai_onsyn.windowcast.jni.TestConnection
 import mai_onsyn.windowcast.jni.WindowApplication
 import kotlin.test.Test
 import kotlin.test.assertFalse
@@ -11,21 +9,6 @@ class SocketTest {
     private val host = "192.168.44.132"
     private val port = 36676
 
-    @Test
-    fun testSocket() {
-        System.loadLibrary("../native/binaries/window_cast_jni")
-
-        val con = TestConnection()
-        con.test()
-    }
-
-    /**
-     * 完整链路冒烟测试：
-     * 连接 Host -> 拉窗口列表 -> 选一个可共享窗口 -> START_WINDOW_CAST
-     * -> 创建远程画面窗口（JNI 窗口线程）-> 保持一段时间 -> 关闭窗口 -> 停止共享 -> 断开连接
-     *
-     * 运行前先在 native/binaries 下启动 window_cast_host.exe。
-     */
     @Test
     fun testRemoteWindow() {
         System.loadLibrary("../native/binaries/window_cast_jni")
@@ -64,7 +47,7 @@ class SocketTest {
 
             println("[test] selected hwnd=$hwnd, queryWindow: ${RemoteControl.queryWindow(hwnd)}")
 
-            assertTrue(MonitorWindow.start(hwnd), "START_WINDOW_CAST 失败，hwnd=$hwnd")
+            assertTrue(WindowApplication.startWindowCast(hwnd), "START_WINDOW_CAST 失败，hwnd=$hwnd")
             println("[test] window cast started for hwnd=$hwnd")
 
             handle = WindowApplication.create(hwnd, "WindowCast Test", 1280, 720)
@@ -94,7 +77,7 @@ class SocketTest {
                 println("[test] display window closed")
             }
             if (hwnd != 0L) {
-                assertTrue(MonitorWindow.close(hwnd), "STOP_WINDOW_CAST 失败，hwnd=$hwnd")
+                assertTrue(WindowApplication.stopWindowCast(hwnd), "STOP_WINDOW_CAST 失败，hwnd=$hwnd")
                 println("[test] window cast stopped")
             }
             RemoteControl.closeConnection()

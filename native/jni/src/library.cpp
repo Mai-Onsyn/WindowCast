@@ -1,5 +1,3 @@
-#include "mai_onsyn_windowcast_jni_TestConnection.h"
-#include "mai_onsyn_windowcast_jni_MonitorWindow.h"
 #include "mai_onsyn_windowcast_jni_RemoteControl.h"
 #include "mai_onsyn_windowcast_jni_WindowApplication.h"
 #include <jni.h>
@@ -25,8 +23,6 @@ import stream.OutputStream;
 
 using namespace  std;
 
-// ===================== 会话（共享一个 SocketClient） =====================
-
 mutex SESSION_MUTEX;
 shared_ptr<SocketClient> CLIENT;
 
@@ -47,8 +43,6 @@ string jstringToUtf8(JNIEnv* env, jstring str) {
 jstring utf8ToJstring(JNIEnv* env, const string& str) {
     return env->NewStringUTF(str.c_str());
 }
-
-// ===================== 窗口句柄注册表 =====================
 
 mutex WINDOWS_MUTEX;
 unordered_map<jlong, unique_ptr<WindowApplication>> WINDOWS;
@@ -87,8 +81,6 @@ JNIEXPORT void JNICALL JNI_OnUnload(JavaVM*, void*) {
         SocketConnection::shutdownWinSocks();
     }
 }
-
-// ===================== RemoteControl =====================
 
 JNIEXPORT jboolean JNICALL Java_mai_1onsyn_windowcast_jni_RemoteControl_buildConnection
 (JNIEnv* env, jclass, jstring host, jint port) {
@@ -156,23 +148,19 @@ JNIEXPORT jstring JNICALL Java_mai_1onsyn_windowcast_jni_RemoteControl_queryActi
     return utf8ToJstring(env, client->queryActive(hwnd));
 }
 
-// ===================== MonitorWindow =====================
-
-JNIEXPORT jboolean JNICALL Java_mai_1onsyn_windowcast_jni_MonitorWindow_start
+JNIEXPORT jboolean JNICALL Java_mai_1onsyn_windowcast_jni_WindowApplication_startWindowCast
 (JNIEnv*, jclass, jlong hwnd) {
     auto client = acquireClient();
     if (!client) return false;
     return client->startWindowCast(hwnd);
 }
 
-JNIEXPORT jboolean JNICALL Java_mai_1onsyn_windowcast_jni_MonitorWindow_close
+JNIEXPORT jboolean JNICALL Java_mai_1onsyn_windowcast_jni_WindowApplication_stopWindowCast
 (JNIEnv*, jclass, jlong hwnd) {
     auto client = acquireClient();
     if (!client) return false;
     return client->stopWindowCast(hwnd);
 }
-
-// ===================== WindowApplication =====================
 
 JNIEXPORT jlong JNICALL Java_mai_1onsyn_windowcast_jni_WindowApplication_create
 (JNIEnv* env, jclass, jlong hwnd, jstring title, jint width, jint height) {
@@ -225,58 +213,4 @@ JNIEXPORT jboolean JNICALL Java_mai_1onsyn_windowcast_jni_WindowApplication_isOp
     const auto it = WINDOWS.find(handle);
     if (it == WINDOWS.end() || !it->second) return false;
     return it->second->isOpen();
-}
-
-// ===================== TestConnection =====================
-
-static bool sendPackage(SocketConnection& conn, DataInputStream& in) {
-    uint8_t buf[4096];
-    while (in.available() > 0) {
-        const int64_t n = in.read(buf, sizeof(buf));
-        if (n <= 0) return false;
-        if (conn.outputStream().write(buf, static_cast<size_t>(n)) != n) return false;
-    }
-    return true;
-}
-
-int jm() {
-    if (!SocketConnection::GLOBAL_INITIALIZED) {
-        if (!SocketConnection::initializeWinSocks()) return -1;
-    }
-
-    SocketConnection conn{"127.0.0.1", 36676};
-    if (!conn.connect()) {
-        Log::error("Failed to connect to server");
-        return -1;
-    }
-
-    DataInputStream queryPkg = PackageEncoder::encodePackage(
-        REQUEST_HWND_LIST,
-        nullptr,
-        0);
-    if (!sendPackage(conn, queryPkg)) {
-        Log::error("Failed to send REQUEST_HWND_LIST package");
-    }
-
-    Package pkg = PackageDecoder::decodePackage(conn.inputStream());
-    if (!pkg.dataInput) {
-        Log::error("Failed to decode response");
-        return -1;
-    }
-    uint8_t buffer[64000];
-    pkg.dataInput->readExact(buffer, pkg.dataInput->available());
-    buffer[pkg.dataInput->totalLength()] = '\0';
-    cout << buffer << endl;
-
-    DataInputStream closePkg = PackageEncoder::encodePackage(Command::CLOSE, nullptr, 0);
-    if (!sendPackage(conn, closePkg)) {
-        Log::error("Failed to send CLOSE package");
-    }
-
-    conn.close();
-    return 0;
-}
-
-JNIEXPORT void JNICALL Java_mai_1onsyn_windowcast_jni_TestConnection_test(JNIEnv*, jobject) {
-    jm();
 }

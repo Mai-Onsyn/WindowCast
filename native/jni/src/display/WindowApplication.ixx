@@ -20,6 +20,8 @@ import buffer.FrameBuffer;
 import util.Thread;
 import util.Time;
 
+using namespace std;
+
 // GLFW key -> Windows virtual-key code（仅覆盖常用按键，未知返回 0）
 static int glfwKeyToVk(const int key) {
     if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z) return key;              // VK_A..VK_Z 同值
@@ -82,32 +84,31 @@ static int glfwKeyToVk(const int key) {
 export class WindowApplication {
     static constexpr int TARGET_FRAMERATE = 60;
 
-    std::shared_ptr<SocketClient> client;
+    shared_ptr<SocketClient> client;
     int64_t hwnd = 0;
 
-    std::unique_ptr<FramebufferWindow> window;
-    std::unique_ptr<RemoteRenderer> renderer;
-    std::unique_ptr<Thread> worker;
+    unique_ptr<FramebufferWindow> window;
+    unique_ptr<RemoteRenderer> renderer;
+    unique_ptr<Thread> worker;
 
-    std::atomic<bool> closeRequested{false};
-    std::atomic<bool> open{false};
+    atomic<bool> closeRequested{false};
+    atomic<bool> open{false};
 
-    std::mutex initMutex;
-    std::condition_variable initCv;
+    mutex initMutex;
+    condition_variable initCv;
     bool initDone = false;
     bool initSucceeded = false;
 
-    // 窗口线程内使用的状态（仅窗口线程 / 渲染线程初始化阶段访问）
     int lastFrameWidth = 0;
     int lastFrameHeight = 0;
     double cursorX = 0.0;
     double cursorY = 0.0;
-    std::set<int> pressedKeys;
+    set<int> pressedKeys;
     bool mouseDown[3] = {false, false, false};
 
     void finishInit(const bool ok) {
         {
-            std::lock_guard lock(initMutex);
+            lock_guard lock(initMutex);
             initDone = true;
             initSucceeded = ok;
         }
@@ -119,7 +120,6 @@ export class WindowApplication {
         client->sendControl(payload.dump());
     }
 
-    // 显示窗口内容坐标 -> 当前帧图像像素坐标（捕获帧为整窗，含标题栏/边框）
     void mapCursorToFrame(const double cx, const double cy, int& outX, int& outY) const {
         int cw = 0, ch = 0;
         window->contentSize(cw, ch);
@@ -132,11 +132,11 @@ export class WindowApplication {
         }
         const double rx = cx * static_cast<double>(fw) / static_cast<double>(cw);
         const double ry = cy * static_cast<double>(fh) / static_cast<double>(ch);
-        outX = static_cast<int>(std::lround(std::clamp(rx, 0.0, static_cast<double>(fw - 1))));
-        outY = static_cast<int>(std::lround(std::clamp(ry, 0.0, static_cast<double>(fh - 1))));
+        outX = static_cast<int>(lround(clamp(rx, 0.0, static_cast<double>(fw - 1))));
+        outY = static_cast<int>(lround(clamp(ry, 0.0, static_cast<double>(fh - 1))));
     }
 
-    void sendCursorPosition() {
+    void sendCursorPosition() const {
         int x = 0, y = 0;
         mapCursorToFrame(cursorX, cursorY, x, y);
         sendControlJson({
@@ -193,7 +193,7 @@ export class WindowApplication {
     void onScroll(const double /*xoffset*/, const double yoffset) {
         if (!window->isFocused()) return;
         window->cursorPos(cursorX, cursorY);
-        const int delta = static_cast<int>(std::lround(yoffset * 120.0));
+        const int delta = static_cast<int>(lround(yoffset * 120.0));
         if (delta == 0) return;
 
         int x = 0, y = 0;
@@ -207,7 +207,7 @@ export class WindowApplication {
         });
     }
 
-    void onWindowResize(const int width, const int height) {
+    void onWindowResize(const int width, const int height) const {
         if (width <= 0 || height <= 0) return;
         sendControlJson({
             {"op", "resize"},
@@ -217,7 +217,6 @@ export class WindowApplication {
         });
     }
 
-    // 窗口失焦时补发所有按下的键鼠抬起，避免远端卡键
     void releaseAllInput() {
         for (const int key : pressedKeys) {
             const int vk = glfwKeyToVk(key);
@@ -254,7 +253,7 @@ export class WindowApplication {
         if (!focused) releaseAllInput();
     }
 
-    void wireCallbacks() {
+    void setupCallbacks() {
         window->setKeyCallback([this](const int key, const int scancode, const int action, const int mods) {
             onKey(key, scancode, action, mods);
         });
@@ -280,9 +279,9 @@ export class WindowApplication {
             finishInit(false);
             return;
         }
-        open.store(true, std::memory_order_release);
+        open.store(true, memory_order_release);
 
-        // 连接建立后把被控窗口放到 (0,0)，尺寸对齐控制端窗口内容尺寸
+        // 连接后置目标窗口于(0,0)并同步尺寸
         int contentWidth = 0, contentHeight = 0;
         window->contentSize(contentWidth, contentHeight);
         if (contentWidth > 0 && contentHeight > 0) {
@@ -303,12 +302,15 @@ export class WindowApplication {
         constexpr int64_t frameIntervalMs = 1000 / TARGET_FRAMERATE;
         int64_t frameStart = millisTime();
 
-        while (!st.stop_requested() && !closeRequested.load(std::memory_order_acquire) && !window->shouldClose() &&
-               !renderer->isRemoteClosed()) {
+        while (
+            !st.stop_requested() &&
+            !closeRequested.load(memory_order_acquire) &&
+            !window->shouldClose() &&
+            !renderer->isRemoteClosed()
+        ) {
             bool isNew = false;
             FrameBuffer* fb = renderer->getDisplayBuffer(&isNew);
             if (isNew && fb != nullptr && fb->width > 0 && fb->height > 0) {
-                // 窗口尺寸由控制端决定，这里只记录远端帧尺寸用于坐标映射
                 lastFrameWidth = fb->width;
                 lastFrameHeight = fb->height;
                 window->update(fb);
@@ -327,16 +329,15 @@ export class WindowApplication {
         releaseAllInput();
         renderer->stop();
         window->close();
-        open.store(false, std::memory_order_release);
+        open.store(false, memory_order_release);
     }
 
 public:
-    WindowApplication(std::shared_ptr<SocketClient> socketClient, const int64_t hwnd, std::string title,
-                      const int width, const int height, const int targetFps = 60)
-        : client(std::move(socketClient)), hwnd(hwnd),
-          window(std::make_unique<FramebufferWindow>(width, height, std::move(title))),
-          renderer(std::make_unique<RemoteRenderer>(client, hwnd, targetFps)) {
-        wireCallbacks();
+    WindowApplication(shared_ptr<SocketClient> socketClient, const int64_t hwnd, string title, const int width, const int height)
+        : client(move(socketClient)), hwnd(hwnd),
+          window(make_unique<FramebufferWindow>(width, height, move(title))),
+          renderer(make_unique<RemoteRenderer>(client, hwnd, TARGET_FRAMERATE)) {
+        setupCallbacks();
     }
 
     ~WindowApplication() {
@@ -352,17 +353,15 @@ public:
         worker.reset(new BasicThread([this](const StopToken& st) { run(st); }));
         worker->start();
 
-        std::unique_lock lock(initMutex);
+        unique_lock lock(initMutex);
         initCv.wait(lock, [this] { return initDone; });
         return initSucceeded;
     }
 
-    // 任意线程可调用；窗口线程在下一轮检查到标志后退出
     void requestClose() {
-        closeRequested.store(true, std::memory_order_release);
+        closeRequested.store(true, memory_order_release);
     }
 
-    // 等待窗口线程退出（会阻塞直到 fetch 线程 join 完成）
     void close() {
         requestClose();
         if (worker) {
@@ -372,7 +371,7 @@ public:
         }
     }
 
-    [[nodiscard]] bool isOpen() const {
-        return open.load(std::memory_order_acquire);
+    bool isOpen() const {
+        return open.load(memory_order_acquire);
     }
 };

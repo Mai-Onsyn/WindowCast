@@ -35,7 +35,7 @@ public:
             return false;
         }
 
-        // 清理目标窗口已销毁的残留捕获，避免旧会话占用资源或干扰后续初始化
+        // 清理目标窗口已销毁的残留捕获 避免旧会话占用资源或干扰后续初始化
         for (auto it = captures.begin(); it != captures.end();) {
             const HWND existing = reinterpret_cast<HWND>(static_cast<uintptr_t>(it->first));
             if (IsWindow(existing)) {
@@ -76,7 +76,7 @@ public:
         const auto it = captures.find(hwndValue);
         if (it == captures.end()) return FrameResult::NOT_CASTING;
 
-        // 目标窗口已销毁：立即清理并上报关闭，不依赖 WGC 的 Closed 事件
+        // 目标窗口已销毁
         const HWND hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwndValue));
         if (!IsWindow(hwnd)) {
             Log::info("Target window gone, closing capture: %d", hwndValue);

@@ -39,11 +39,7 @@ export class WindowController final {
         return GetWindowRect(hwnd, &frame) != FALSE;
     }
 
-    /**
-     * 控制端传来的 (fx, fy) 是 WGC 捕获帧的图像像素坐标，帧范围是整个窗口
-     * （含标题栏和边框）。换算为屏幕物理像素坐标。
-     */
-    bool frameToScreen(
+    bool localToScreen(
         const int32_t fx,
         const int32_t fy,
         POINT& out
@@ -73,7 +69,6 @@ export class WindowController final {
         return SendInput(1, &input, sizeof(INPUT)) == 1;
     }
 
-    /** 用 INPUT_MOUSE 把光标移到屏幕坐标 pt；附加标志用于同时触发按键/滚轮 */
     static bool sendMouse(const POINT pt, const DWORD extraFlags, const DWORD mouseData = 0) noexcept {
         INPUT input{};
         input.type = INPUT_MOUSE;
@@ -136,10 +131,6 @@ public:
         return isValidWindow();
     }
 
-    /**
-     * 把目标窗口激活到前台：SendInput 生成的输入只会送到系统前台窗口，
-     * 所以连接、点击、按键前都要确保目标在前台。
-     */
     bool activate() const noexcept {
         if (!isValidWindow()) return false;
         if (IsIconic(hwnd)) {
@@ -159,7 +150,7 @@ public:
         BringWindowToTop(hwnd);
         SetForegroundWindow(hwnd);
         if (GetForegroundWindow() != hwnd) {
-            // 前台锁定时，模拟一次 Alt 键按下再调用 SetForegroundWindow
+            // 前台锁定时 模拟一次 Alt 键按下再调用 SetForegroundWindow
             INPUT alt{};
             alt.type = INPUT_KEYBOARD;
             alt.ki.wVk = VK_MENU;
@@ -224,13 +215,13 @@ public:
         return setRect(x, y, w, h);
     }
 
-    // fx/fy 为捕获帧图像像素坐标（整窗，含标题栏/边框）
-    [[nodiscard]] bool mouseMove(
+    // fx/fy 为捕获帧图像像素坐标
+    bool mouseMove(
         const int32_t fx,
         const int32_t fy
-    ) noexcept {
+    ) const noexcept {
         POINT pt{};
-        if (!frameToScreen(fx, fy, pt)) return false;
+        if (!localToScreen(fx, fy, pt)) return false;
         return sendMouse(pt, 0);
     }
 
@@ -242,9 +233,9 @@ public:
     ) noexcept {
         if (!isValid()) return false;
         POINT pt{};
-        if (!frameToScreen(fx, fy, pt)) return false;
+        if (!localToScreen(fx, fy, pt)) return false;
 
-        int index = -1;
+        int index;
         DWORD flag = 0;
         switch (button) {
             case MouseButton::Left:
@@ -272,21 +263,21 @@ public:
         return sendMouse(pt, flag);
     }
 
-    [[nodiscard]] bool mouseWheel(
+    bool mouseWheel(
         const int32_t delta,    // multiples of +-120
         const int32_t fx,
         const int32_t fy
-    ) noexcept {
+    ) const noexcept {
         if (!isValid() || delta == 0) return false;
         POINT pt{};
-        if (!frameToScreen(fx, fy, pt)) return false;
+        if (!localToScreen(fx, fy, pt)) return false;
         return sendMouse(pt, MOUSEEVENTF_WHEEL, static_cast<DWORD>(static_cast<int32_t>(delta)));
     }
 
     /**
-     * scancode 采用 GLFW 约定：低 8 位为扫描码，0x100 表示扩展键（E0 前缀）
+     * scancode GLFW约定 低8位为扫描码 0x100扩展键
      */
-    [[nodiscard]] bool key(
+    bool key(
         const uint32_t virtualKey,
         const uint32_t scancode,
         const bool down

@@ -15,7 +15,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import mai_onsyn.windowcast.core.model.ConnectionConfig
 import mai_onsyn.windowcast.core.model.RemoteWindow
-import mai_onsyn.windowcast.jni.MonitorWindow
 import mai_onsyn.windowcast.jni.RemoteControl
 import mai_onsyn.windowcast.jni.WindowApplication
 import java.io.File
@@ -137,7 +136,7 @@ class JniController : Controller {
             if (current != attempt || _state.value != ConnectionState.CONNECTED) return@launch
             if (displayHandles.containsKey(hwnd)) return@launch
 
-            val casting = runCatching { MonitorWindow.start(hwnd) }.getOrDefault(false)
+            val casting = runCatching { WindowApplication.startWindowCast(hwnd) }.getOrDefault(false)
             if (!casting) {
                 _errorMessage.value = "无法开始采集该窗口，请刷新列表后重试"
                 return@launch
@@ -152,7 +151,7 @@ class JniController : Controller {
                 )
             }.getOrDefault(0L)
             if (handle == 0L) {
-                quietly { MonitorWindow.close(hwnd) }
+                quietly { WindowApplication.stopWindowCast(hwnd) }
                 _errorMessage.value = "无法创建远程画面窗口"
                 return@launch
             }
@@ -226,7 +225,7 @@ class JniController : Controller {
         } finally {
             if (displayHandles.remove(hwnd) == handle) {
                 quietly { WindowApplication.close(handle) }
-                quietly { MonitorWindow.close(hwnd) }
+                quietly { WindowApplication.stopWindowCast(hwnd) }
                 displayWatchers.remove(hwnd)
                 _controlledHwnds.value = _controlledHwnds.value - hwnd
             }
@@ -242,7 +241,7 @@ class JniController : Controller {
 
         entries.forEach { (hwnd, handle) ->
             quietly { WindowApplication.close(handle) }
-            quietly { MonitorWindow.close(hwnd) }
+            quietly { WindowApplication.stopWindowCast(hwnd) }
         }
         quietly { RemoteControl.closeConnection() }
         _controlledHwnds.value = emptySet()

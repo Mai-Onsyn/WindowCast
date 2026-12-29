@@ -9,6 +9,21 @@ extern "C" {
 #endif
 /*
  * Class:     mai_onsyn_windowcast_jni_WindowApplication
+ * Method:    startWindowCast
+ * Signature: (J)Z
+ */
+JNIEXPORT jboolean JNICALL Java_mai_1onsyn_windowcast_jni_WindowApplication_startWindowCast
+  (JNIEnv *, jclass, jlong);
+
+/*
+ * Class:     mai_onsyn_windowcast_jni_WindowApplication
+ * Method:    stopWindowCast
+ * Signature: (J)Z
+ */
+JNIEXPORT jboolean JNICALL Java_mai_1onsyn_windowcast_jni_WindowApplication_stopWindowCast
+  (JNIEnv *, jclass, jlong);
+/*
+ * Class:     mai_onsyn_windowcast_jni_WindowApplication
  * Method:    create
  * Signature: (JLjava/lang/String;II)J
  */

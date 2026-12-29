@@ -79,7 +79,7 @@ public:
     SocketInputStream& inputStream() { return is; }
     SocketOutputStream& outputStream() { return os; }
 
-    // 统一在操作前设置；已绑定的流立即生效，之后 attach 的流也会继承
+    // 统一在操作前设置 已绑定的流立即生效 之后 attach 的流也会继承
     void setStopToken(const StopToken& token) {
         stopToken = token;
         is.setStopToken(token);
@@ -140,7 +140,7 @@ public:
             return false;
         }
 
-        constexpr bool reuse = TRUE;
+        constexpr bool reuse = true;
         setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
 
         sockaddr_in bindAddr{};
@@ -238,5 +238,3 @@ public:
         GLOBAL_INITIALIZED = false;
     }
 };
-
-// bool SocketConnection::GLOBAL_INITIALIZED = false;

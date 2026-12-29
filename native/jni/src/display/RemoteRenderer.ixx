@@ -27,8 +27,8 @@ export class RemoteRenderer {
         while (!st.stop_requested() && !stopFlag.load(std::memory_order_acquire)) {
             FrameBuffer* fb = buffer.getRenderBuffer();
             const FrameStatus status = client
-                                           ? client->requestFrame(hwnd, *fb)
-                                           : FrameStatus::ERROR;
+                ? client->requestFrame(hwnd, *fb)
+                : FrameStatus::ERROR;
             if (status == FrameStatus::RECEIVED) {
                 buffer.commit();
                 if (!firstFrameLogged) {
@@ -37,13 +37,13 @@ export class RemoteRenderer {
                               fb->width, fb->height, static_cast<long long>(hwnd));
                 }
             } else if (status == FrameStatus::CLOSED || status == FrameStatus::ERROR) {
-                // 目标窗口已关闭/共享停止，或连接已断开：退出拉流并通知窗口关闭
+                // 目标窗口已关闭,共享停止,连接已断开
                 Log::info("RemoteRenderer: frame stream ended (status=%d), hwnd=%lld",
                           static_cast<int>(status), static_cast<long long>(hwnd));
                 remoteClosed.store(true, std::memory_order_release);
                 break;
             }
-            // 空帧：requestFrame 不会动已提交的显示内容，继续下一轮即可
+            // 空帧
             Thread::sleep(intervalMs);
         }
     }
@@ -75,11 +75,11 @@ public:
         }
     }
 
-    [[nodiscard]] bool isRemoteClosed() const {
+    bool isRemoteClosed() const {
         return remoteClosed.load(std::memory_order_acquire);
     }
 
-    [[nodiscard]] FrameBuffer* getDisplayBuffer(bool* isNew = nullptr) {
+    FrameBuffer* getDisplayBuffer(bool* isNew = nullptr) {
         return buffer.getDisplayBuffer(isNew);
     }
 

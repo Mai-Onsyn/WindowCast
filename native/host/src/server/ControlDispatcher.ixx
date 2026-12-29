@@ -14,10 +14,11 @@ export module server.ControlDispatcher;
 import win.WindowController;
 import util.Logger;
 
+using std::string;
+
 export class ControlDispatcher {
     std::mutex mtx;
     std::unordered_map<uint64_t, std::unique_ptr<WindowController>> controllers;
-    // 已失效的目标窗口，避免每个控制事件都刷一条警告
     std::unordered_set<uint64_t> deadTargets;
 
     // 调用方需持有 mtx
@@ -30,7 +31,7 @@ export class ControlDispatcher {
             controllers.erase(it);
         }
 
-        const HWND hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwndValue));
+        const auto hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwndValue));
         if (!IsWindow(hwnd)) {
             if (deadTargets.insert(hwndValue).second) {
                 Log::warn("Control target window no longer exists: %d", hwndValue);
@@ -47,8 +48,7 @@ export class ControlDispatcher {
     }
 
     static bool readButton(const nlohmann::json& j, WindowController::MouseButton& out) {
-        const int value = j.value("button", -1);
-        switch (value) {
+        switch (j.value("button", -1)) {
             case 0: out = WindowController::MouseButton::Left; return true;
             case 1: out = WindowController::MouseButton::Right; return true;
             case 2: out = WindowController::MouseButton::Middle; return true;
@@ -56,7 +56,7 @@ export class ControlDispatcher {
         }
     }
 
-    void dispatch(const std::string& body) {
+    void dispatch(const string& body) {
         nlohmann::json j;
         try {
             j = nlohmann::json::parse(body);
@@ -69,7 +69,7 @@ export class ControlDispatcher {
             return;
         }
 
-        const std::string op = j.value("op", std::string{});
+        const string op = j.value("op", string{});
         const uint64_t hwnd = j.value("hwnd", static_cast<uint64_t>(0));
         if (op.empty() || hwnd == 0) {
             Log::warn("CONTROL: missing op or hwnd");
@@ -88,7 +88,9 @@ export class ControlDispatcher {
                 if (!controller->setRect(px, py, w, h)) {
                     Log::warn("CONTROL: setRect failed hwnd=%d %d,%d %dx%d", hwnd, px, py, w, h);
                 } else {
-                    controller->activate();
+                    if (!controller->activate()) {
+                        Log::warn("CONTROL: activate failed: %d", hwnd);
+                    }
                 }
             } else if (op == "move") {
                 const auto px = j.value("x", 0);
@@ -135,7 +137,7 @@ public:
         stopAll();
     }
 
-    void handle(const std::string& body) {
+    void handle(const string& body) {
         std::lock_guard lock(mtx);
         dispatch(body);
     }

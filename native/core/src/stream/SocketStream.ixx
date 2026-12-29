@@ -64,7 +64,7 @@ public:
     SocketOutputStream& operator=(const SocketOutputStream&) = delete;
     SocketOutputStream() = default;
 
-    // socket 生命周期归 SocketConnection 所有，这里只重新绑定句柄
+    // socket 生命周期归 SocketConnection 所有 这里只重新绑定句柄
     void bindSocket(const SOCKET s) {
         sock = s;
         closed = false;
@@ -109,15 +109,14 @@ public:
 
     void setStopToken(const StopToken& token) { st = token; }
 
-    // 读 1 字节：0..255；-1 EOF / 取消 / 错误
     int read() override {
         Log::warn("Read use batch version instead!");
         uint8_t byte = 0;
         return read(&byte, 1) == 1 ? static_cast<int>(byte) : -1;
     }
 
-    // 阻塞直到至少读到 1 字节（或 EOF / 取消 / 错误）
-    // 返回实际读到的字节数；-1 表示 EOF、取消或错误
+    // 阻塞直到至少读到 1 字节
+    // -1 EOF 取消 错误
     int64_t read(uint8_t* buffer, const size_t count) override {
         if (count == 0) return 0;
         if (closed || sock == INVALID_SOCKET) return -1;
@@ -138,7 +137,7 @@ public:
         return -1; // 被取消
     }
 
-    // 当前无阻塞可读的字节数（FIONREAD），失败返回 0
+    // 当前无阻塞可读的字节数，失败返回 0
     int64_t available() override {
         if (closed || sock == INVALID_SOCKET) return 0;
         u_long bytes = 0;

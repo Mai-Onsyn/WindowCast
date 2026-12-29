@@ -18,25 +18,26 @@ import cast.CastSession;
 import server.ControlDispatcher;
 import codec.JpegCodec;
 
-// 把 [4字节大端json长度][json][帧像素] 拼成一个顺序流，帧数据不复制
+using std::string;
+
+// [4字节大端json长度][json][帧像素]
 class FramePayloadInputStream final : public InputStream {
-    std::string prefix;
+    string prefix;
     const uint8_t* frame;
     size_t frameSize;
     size_t pos = 0;
     size_t total;
 
 public:
-    FramePayloadInputStream(std::string prefixData, const uint8_t* frameData, const size_t frameBytes)
-        : prefix(std::move(prefixData)), frame(frameData), frameSize(frameBytes),
-          total(prefix.size() + frameBytes) {}
+    FramePayloadInputStream(string prefixData, const uint8_t* frameData, const size_t frameBytes):
+        prefix(std::move(prefixData)), frame(frameData), frameSize(frameBytes), total(prefix.size() + frameBytes) {}
 
     int read() override {
         if (pos >= total) return -1;
         const size_t p = pos++;
         return p < prefix.size()
-                   ? static_cast<uint8_t>(prefix[p])
-                   : frame[p - prefix.size()];
+            ? static_cast<uint8_t>(prefix[p])
+            : frame[p - prefix.size()];
     }
 
     int64_t read(uint8_t* buffer, const size_t count) override {
@@ -114,7 +115,7 @@ export class CommandHandler {
         return true;
     }
 
-    bool sendStream(DataInputStream& pkg) {
+    bool sendStream(DataInputStream& pkg) const {
         uint8_t buffer[4096];
         while (pkg.available() > 0) {
             const int64_t n = pkg.read(buffer, sizeof(buffer));
@@ -124,60 +125,57 @@ export class CommandHandler {
         return true;
     }
 
-    bool sendJson(const Command cmd, const nlohmann::json& json) {
-        std::string body = json.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
-        DataInputStream pkg = PackageEncoder::encodePackage(
-            cmd, reinterpret_cast<uint8_t*>(body.data()), body.size());
+    bool sendJson(const Command cmd, const nlohmann::json& json) const {
+        string body = json.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+        DataInputStream pkg = PackageEncoder::encodePackage(cmd, reinterpret_cast<uint8_t*>(body.data()), body.size());
         return sendStream(pkg);
     }
 
-    bool sendResult(const Command cmd, const uint8_t result) {
+    bool sendResult(const Command cmd, const uint8_t result) const {
         uint8_t data = result;
         DataInputStream pkg = PackageEncoder::encodePackage(cmd, &data, 1);
         return sendStream(pkg);
     }
 
-    bool sendEmptyFrame() {
-        // 空帧也遵循 [4字节大端json长度][json] 的帧响应格式，
-        // 与带像素数据的帧保持同一解析路径（否则客户端会把 json 开头当成长度字段）
-        const std::string json = nlohmann::json{
+    bool sendEmptyFrame() const {
+        // 空帧也遵循 [4字节大端json长度][json] 的帧响应格式
+        // 与带像素数据的帧保持同一解析路径
+        const string json = nlohmann::json{
             {"width", 0},
             {"height", 0},
             {"size", 0}
         }.dump();
         const uint32_t jsonLen = static_cast<uint32_t>(json.size());
-        std::string body(4, '\0');
+        string body(4, '\0');
         body[0] = static_cast<char>((jsonLen >> 24) & 0xFF);
         body[1] = static_cast<char>((jsonLen >> 16) & 0xFF);
         body[2] = static_cast<char>((jsonLen >> 8) & 0xFF);
         body[3] = static_cast<char>(jsonLen & 0xFF);
         body += json;
-        DataInputStream pkg = PackageEncoder::encodePackage(
-            REQUEST_FRAME, reinterpret_cast<uint8_t*>(body.data()), body.size());
+        DataInputStream pkg = PackageEncoder::encodePackage(REQUEST_FRAME, reinterpret_cast<uint8_t*>(body.data()), body.size());
         return sendStream(pkg);
     }
 
-    bool sendClosedFrame() {
-        // 目标窗口已关闭/共享已停止：通知控制端自动关闭显示窗口
-        const std::string json = nlohmann::json{
+    bool sendClosedFrame() const {
+        // 目标窗口已关闭/共享已停止 通知控制端自动关闭显示窗口
+        const string json = nlohmann::json{
             {"closed", true},
             {"width", 0},
             {"height", 0},
             {"size", 0}
         }.dump();
         const uint32_t jsonLen = static_cast<uint32_t>(json.size());
-        std::string body(4, '\0');
+        string body(4, '\0');
         body[0] = static_cast<char>((jsonLen >> 24) & 0xFF);
         body[1] = static_cast<char>((jsonLen >> 16) & 0xFF);
         body[2] = static_cast<char>((jsonLen >> 8) & 0xFF);
         body[3] = static_cast<char>(jsonLen & 0xFF);
         body += json;
-        DataInputStream pkg = PackageEncoder::encodePackage(
-            REQUEST_FRAME, reinterpret_cast<uint8_t*>(body.data()), body.size());
+        DataInputStream pkg = PackageEncoder::encodePackage(REQUEST_FRAME, reinterpret_cast<uint8_t*>(body.data()), body.size());
         return sendStream(pkg);
     }
 
-    bool handleWindowList(DataInputStream& in) {
+    bool handleWindowList(DataInputStream& in) const {
         if (in.available() != 0) {
             drain(in);
             return sendJson(REQUEST_HWND_LIST, nlohmann::json::array());
@@ -190,7 +188,7 @@ export class CommandHandler {
         return sendJson(REQUEST_HWND_LIST, windows);
     }
 
-    bool handleQueryActive(DataInputStream& in) {
+    bool handleQueryActive(DataInputStream& in) const {
         if (in.available() != 8) {
             drain(in);
             return sendJson(QUERY_ACTIVE, {{"exists", false}, {"capturable", false}});
@@ -204,7 +202,7 @@ export class CommandHandler {
         return sendJson(QUERY_ACTIVE, {{"exists", exists}, {"capturable", capturable}});
     }
 
-    bool handleQueryHwnd(DataInputStream& in) {
+    bool handleQueryHwnd(DataInputStream& in) const {
         if (in.available() != 8) {
             drain(in);
             return sendJson(QUERY_HWND, nlohmann::json());
@@ -254,13 +252,10 @@ export class CommandHandler {
         const int width = frame->width;
         const int height = frame->height;
 
-        // 同步编码为 JPEG 后立即归还帧缓冲，避免长时间占用采集端缓冲
-        const bool encoded = jpegEncoder.isValid() &&
-                             jpegEncoder.encode(frame->getBuffer(), width, height);
+        const bool encoded = jpegEncoder.isValid() && jpegEncoder.encode(frame->getBuffer(), width, height);
         castSession.releaseFrame(hwnd);
         if (!encoded) {
-            Log::error("JPEG encode failed: %s",
-                       jpegEncoder.isValid() ? jpegEncoder.lastError() : "encoder not initialized");
+            Log::error("JPEG encode failed: %s", jpegEncoder.isValid() ? jpegEncoder.lastError() : "encoder not initialized");
             return sendEmptyFrame();
         }
 
@@ -271,39 +266,36 @@ export class CommandHandler {
             {"size", payloadBytes},
             {"format", "jpeg"}
         };
-        std::string json = header.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+        const string json = header.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 
-        const int64_t maxPayload = std::numeric_limits<int32_t>::max();
+        constexpr int64_t maxPayload = std::numeric_limits<int32_t>::max();
         const int64_t jsonSize = static_cast<int64_t>(json.size());
         if (payloadBytes <= 0 || jsonSize > maxPayload - 4 || payloadBytes > maxPayload - 4 - jsonSize) {
             return sendEmptyFrame();
         }
 
-        // 前4字节：json长度（大端）
+        // 前4字节 json长度
         const uint32_t jsonLen = static_cast<uint32_t>(jsonSize);
-        std::string prefix(4, '\0');
+        string prefix(4, '\0');
         prefix[0] = static_cast<uint8_t>((jsonLen >> 24) & 0xFF);
         prefix[1] = static_cast<uint8_t>((jsonLen >> 16) & 0xFF);
         prefix[2] = static_cast<uint8_t>((jsonLen >> 8) & 0xFF);
         prefix[3] = static_cast<uint8_t>(jsonLen & 0xFF);
         prefix += json;
 
-        FramePayloadInputStream payload(
-            prefix, jpegEncoder.data(), static_cast<size_t>(payloadBytes));
-        DataInputStream pkg = PackageEncoder::encodePackage(
-            REQUEST_FRAME, payload, 4 + jsonSize + payloadBytes);
+        FramePayloadInputStream payload(prefix, jpegEncoder.data(), static_cast<size_t>(payloadBytes));
+        DataInputStream pkg = PackageEncoder::encodePackage(REQUEST_FRAME, payload, 4 + jsonSize + payloadBytes);
         return sendStream(pkg);
     }
 
     bool handleControl(DataInputStream& in) {
-        // 控制指令无回执（fire-and-forget），解析/注入失败只打日志，不关闭连接
         const int64_t len = in.available();
         if (len <= 0 || len > 4096) {
             drain(in);
             Log::warn("CONTROL: invalid body length %d", static_cast<int>(len));
             return true;
         }
-        std::string body(static_cast<size_t>(len), '\0');
+        string body(static_cast<size_t>(len), '\0');
         if (!in.readExact(reinterpret_cast<uint8_t*>(body.data()), body.size())) {
             Log::error("CONTROL: failed to read body");
             return false;
@@ -323,7 +315,6 @@ export class CommandHandler {
 
         const bool stopped = castSession.stop(hwnd);
         controlDispatcher.remove(hwnd);
-        // 目标窗口已被关闭时停止共享视为幂等成功
         const bool gone = !WindowQuery::exists(hwnd);
         return sendResult(STOP_WINDOW_CAST, (stopped || gone) ? 0 : 1);
     }
