@@ -34,16 +34,10 @@ private val PidColumnWidth = 56.dp
 private val HwndColumnWidth = 100.dp
 private const val ROW_HORIZONTAL_PADDING = 12
 
-/**
- * 远程窗口表（任务管理器「进程」页的样式）。
- *
- * 唯一使用容器色的地方：小圆角 [Surface]（`surfaceContainer`），
- * 表头 + 分隔线 + 可滚动的行列表。单击选中，选中行用 `secondaryContainer` 整行高亮；
- * 已打开远程控制的窗口用 `tertiaryContainer` 整行高亮并带「控制中」标记，与选中态区分。
- */
+
 @Composable
 internal fun WindowTable(
-    windows: List<RemoteWindow>,
+    windows: List<RemoteWindow>,//要展示的窗口列表
     selectedHwnd: Long?,
     controlledHwnds: Set<Long>,
     connected: Boolean,
@@ -72,8 +66,8 @@ internal fun WindowTable(
                     items(windows, key = { it.hwnd }) { window ->
                         WindowRow(
                             window = window,
-                            selected = window.hwnd == selectedHwnd,
-                            controlled = window.hwnd in controlledHwnds,
+                            selected = window.hwnd == selectedHwnd,//这一行是否被选中，选中行可高亮。
+                            controlled = window.hwnd in controlledHwnds,//这一行是否正在被控制，可加标识（比如绿点）。
                             onClick = { onSelect(window.hwnd) },
                         )
                     }
@@ -100,10 +94,10 @@ private fun TableHeader() {
 }
 
 @Composable
-private fun HeaderCell(
+private fun HeaderCell(//表格表头里的一个标题格子
     text: String,
     modifier: Modifier,
-    textAlign: TextAlign = TextAlign.Start,
+    textAlign: TextAlign = TextAlign.Start,//水平对齐
 ) {
     Text(
         text = text,
@@ -122,7 +116,7 @@ private fun WindowRow(
     controlled: Boolean,
     onClick: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
+    val colors = MaterialTheme.colorScheme//背景色：控制中 > 选中 > 透明
     // 控制中优先于选中：已经拉起远程控制的窗口始终保持成功色，方便一眼确认
     val background = when {
         controlled -> colors.tertiaryContainer
@@ -145,12 +139,12 @@ private fun WindowRow(
             .fillMaxWidth()
             .height(32.dp)
             .background(background)
-            .clickable(onClick = onClick)
+            .clickable(onClick = onClick)//整行可点
             .padding(horizontal = ROW_HORIZONTAL_PADDING.dp),
         verticalAlignment = Alignment.CenterVertically,  //四个单元格垂直居中。
     ) {
         Row(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f),//吃掉剩余宽度。
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(

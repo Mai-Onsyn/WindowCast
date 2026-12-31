@@ -1,5 +1,6 @@
 package mai_onsyn.windowcast.ui.component
 
+/*
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -73,3 +74,4 @@ internal fun RunProgramDialog(
         }
     }
 }
+*/

@@ -28,28 +28,21 @@ import mai_onsyn.windowcast.core.controller.Controller
 import mai_onsyn.windowcast.core.controller.FakeController
 import mai_onsyn.windowcast.ui.component.ConnectionBadge
 import mai_onsyn.windowcast.ui.component.ConnectionBar
-import mai_onsyn.windowcast.ui.component.RunProgramDialog
+//import mai_onsyn.windowcast.ui.component.RunProgramDialog
 import mai_onsyn.windowcast.ui.component.StatusBar
 import mai_onsyn.windowcast.ui.component.WindowTable
 import mai_onsyn.windowcast.ui.state.AppState
 import mai_onsyn.windowcast.ui.theme.AppTheme
 
-/**
- * 应用根 Composable。
- *
- * 单页布局，纵向结构：标题栏（页面名 + 连接状态 + 操作按钮）→ 连接栏 → 窗口表 → 底部状态条。
- * 画面渲染与键鼠控制由 native 侧拉起的 GLFW 窗口负责，Compose 这边只做管理界面，不渲染任何画面。
- *
- * @param controller 底层控制器；由 desktopApp 注入真实 JNI 实现，默认使用 [FakeController] 占位
- */
+
 @Composable
 fun App(controller: Controller = remember { FakeController() }) {
-    DisposableEffect(controller) { onDispose { controller.close() } }//生命周期：关闭控制器
+    DisposableEffect(controller) { onDispose { controller.close() } }// 控制器生命周期：离开界面时关闭
     val state = remember(controller) { AppState(controller) }       //实例化AppState
 
     // 窗口列表刷新后清掉指向已消失窗口的选中项
     val windows = state.windows
-    LaunchedEffect(windows) { state.syncSelection() }
+    LaunchedEffect(windows) { state.syncSelection() }//启动一个协程
 
     AppTheme {
         Column(
@@ -61,23 +54,17 @@ fun App(controller: Controller = remember { FakeController() }) {
             StatusBar(state)                                            //底部状态条
         }
 
-        if (state.showRunDialog) {                                  //弹窗
-            RunProgramDialog(
-                path = state.runPath,
-                onPathChange = { state.runPath = it },
-                onDismiss = { state.showRunDialog = false },
-                onConfirm = state::confirmRunProgram,
-            )
-        }
+//        if (state.showRunDialog) {                                  //弹窗
+//            RunProgramDialog(
+//                path = state.runPath,
+//                onPathChange = { state.runPath = it },
+//                onDismiss = { state.showRunDialog = false },
+//                onConfirm = state::confirmRunProgram,
+//            )
+//        }
     }
 }
 
-/**
- * 「远程窗口」主页面。
- *
- * 操作按钮收到标题栏右侧，与页面名、连接状态同一行；连接表单单独占一行。
- * 只有窗口表使用 `surfaceContainer` 容器，其余直接铺在页面底色上。
- */
 @Composable
 private fun WindowsPage(state: AppState, modifier: Modifier = Modifier) {
     Column(modifier) {
@@ -86,8 +73,8 @@ private fun WindowsPage(state: AppState, modifier: Modifier = Modifier) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),//子元素之间统一间隔 6dp。
+            verticalAlignment = Alignment.CenterVertically,//子元素垂直居中对齐。
         ) {
             Text("远程窗口", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.width(2.dp))
@@ -95,16 +82,16 @@ private fun WindowsPage(state: AppState, modifier: Modifier = Modifier) {
             Spacer(Modifier.weight(1f))
 
             TextButton(
-                onClick = state::refresh,
-                enabled = state.connected,
+                onClick = state::refresh,//点击时调用 AppState.refresh()，
+                enabled = state.connected,//只有已连接时才能刷新
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             ) { Text("刷新") }
-            OutlinedButton(
-                onClick = state::openRunDialog,
-                enabled = state.connected,
-                shape = MaterialTheme.shapes.medium,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            ) { Text("运行程序…") }
+//            OutlinedButton(
+//                onClick = state::openRunDialog,
+//                enabled = state.connected,
+//                shape = MaterialTheme.shapes.medium,
+//                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+//            ) { Text("运行程序…") }
             Button(
                 onClick = state::openControl,
                 enabled = state.canOpenControl,

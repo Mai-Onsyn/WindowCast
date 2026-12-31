@@ -38,12 +38,12 @@ internal fun CompactTextField(                  //输入框
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier,  //布局修饰符
     enabled: Boolean = true,
     password: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme              //定义颜色
-    var focused by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }//表示输入框当前是否获得焦点
     val borderColor = when {
         !enabled -> colors.outlineVariant.copy(alpha = 0.5f)        //根据焦点/可用性算颜色
         focused -> colors.primary
@@ -57,7 +57,7 @@ internal fun CompactTextField(                  //输入框
         enabled = enabled,              //可用性与单行
         singleLine = true,
         textStyle = MaterialTheme.typography.bodySmall.copy(color = textColor),//文本样式与光标
-        cursorBrush = SolidColor(colors.primary),
+        cursorBrush = SolidColor(colors.primary),//光标模式
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,//密码模式加密
         modifier = modifier.onFocusChanged { focused = it.isFocused },                      //焦点监听
         decorationBox = { innerTextField ->             //画外壳
@@ -110,8 +110,8 @@ internal fun ConnectionBadge(state: ConnectionState, modifier: Modifier = Modifi
         }
     }
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(7.dp).background(color, CircleShape))
-        Spacer(Modifier.width(6.dp))
+        Box(Modifier.size(7.dp).background(color, CircleShape))//圆点
+        Spacer(Modifier.width(6.dp))//间隔 6dp
         Text(label, style = MaterialTheme.typography.labelMedium, color = color)
     }
 }

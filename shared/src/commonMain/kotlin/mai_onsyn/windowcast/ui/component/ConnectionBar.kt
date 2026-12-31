@@ -21,7 +21,7 @@ internal fun ConnectionBar(state: AppState, modifier: Modifier = Modifier) {
     val editable = !state.busy    //忙碌时（正在连接/断开中）整行输入框都禁用。
     Row(
         modifier = modifier.fillMaxWidth(),     //整条占满宽度。
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), //子项之间统一 6dp
         verticalAlignment = Alignment.CenterVertically,         //输入框和按钮垂直居中。
     ) {
         CompactTextField(
@@ -38,14 +38,14 @@ internal fun ConnectionBar(state: AppState, modifier: Modifier = Modifier) {
             enabled = editable,
             modifier = Modifier.width(56.dp),
         )
-        CompactTextField(
-            value = state.password,
-            onValueChange = { state.password = it },
-            placeholder = "密码",
-            enabled = editable,
-            password = true,
-            modifier = Modifier.width(104.dp),
-        )
+//        CompactTextField(
+//            value = state.password,
+//            onValueChange = { state.password = it },
+//            placeholder = "密码",
+//            enabled = editable,
+//            password = true,
+//            modifier = Modifier.width(104.dp),
+//        )
         when {
             state.connected -> TextButton(
                 onClick = state::disconnect,

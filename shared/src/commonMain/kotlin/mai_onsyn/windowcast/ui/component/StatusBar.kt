@@ -37,15 +37,15 @@ internal fun StatusBar(state: AppState, modifier: Modifier = Modifier) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)//分割线
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.CenterVertically,//垂直居中对齐
         ) {
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodySmall,
                 color = textColor,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                overflow = TextOverflow.Ellipsis,//：只显示一行，超长用省略号截断，
+                modifier = Modifier.weight(1f),//占满剩余空间
             )
             if (state.connected) {          //窗口数量统计
                 Spacer(Modifier.width(12.dp))
